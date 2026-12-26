@@ -4535,7 +4535,9 @@ window.addEventListener('beforeunload', (e) => {
 
 async function start() {
   setOnline(false);
-  hosted = await api('config').then((c) => c.hosted, () => false);
+  const config = await api('config').catch(() => ({}));
+  hosted = !!config.hosted;
+  if (config.version) $('app-version').textContent = 'v' + config.version;
   document.body.classList.toggle('hosted', hosted);
   session.hosted = hosted;
   if (session.mode && session.modeProblem(session.mode)) session.mode = null;

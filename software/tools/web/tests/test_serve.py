@@ -377,7 +377,7 @@ class Http(Hosted):
 
     def test_each_browser_gets_its_own_workspace(self):
         status, cookie, body = self.call('GET', '/api/config')
-        self.assertEqual((status, json.loads(body)), (200, {'hosted': True}))
+        self.assertEqual((status, json.loads(body)), (200, {'hosted': True, 'version': serve.VERSION}))
         self.assertIn('HttpOnly', cookie)
         a = cookie.split(';')[0]
         status, again, _ = self.call('GET', '/api/config', cookie=a)

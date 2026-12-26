@@ -75,6 +75,11 @@ SAMPLES_HOME = os.path.join(REPO, 'samples')        # The repository's own sampl
 IMPORTED = os.path.join(SAMPLES_HOME, 'imported')  # Files added with the Samples tab's Import  # Pitch detector settings, built in and saved
 BENCH_DIR = os.path.join(SOFTWARE, 'tools', 'bench')  # What each module costs on the pedal's CPU (bench.py, cpu.json)
 CACHE = os.path.join(HERE, 'cache')  # Renders, served as /cache/...; safe to delete
+try:  # The app's version: VERSION at the top of the repository, shown in the page's header
+    with open(os.path.join(REPO, 'VERSION'), encoding='utf-8') as _f:
+        VERSION = _f.read().strip()
+except OSError:
+    VERSION = 'unknown'
 
 GRAPH_MARK = '// graph: '  # First line of a chain made by the chain editor
 NAME_RE = re.compile(r'^[a-z][a-z0-9_]{0,23}$')
@@ -1336,7 +1341,7 @@ class Handler(SimpleHTTPRequestHandler):
         ws = chain_ws(ws, body.get('chain') or q.get('chain'))  # Run locally: the page's own chains are elsewhere
         try:
             if route == ('GET', '/api/config'):  # What the page should offer
-                return self.send_json({'hosted': HOSTED})
+                return self.send_json({'hosted': HOSTED, 'version': VERSION})
             if HOSTED and (url.path.startswith('/api/vpedal/') or url.path == '/api/pedal/detect'
                            or route in (('POST', '/api/flash'), ('POST', '/api/cpu/pc'))):
                 return self.send_json({'ok': False, 'error': LOCAL_ONLY}, HTTPStatus.FORBIDDEN)
@@ -1506,6 +1511,7 @@ def housekeeping(expire_days):
 def main():
     global HOSTED, WORKSPACES, MAX_UPLOAD
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('--version', action='version', version='Denistone Pedal Creator ' + VERSION)
     ap.add_argument('--port', type=int, default=8000)
     ap.add_argument('--bind', default='127.0.0.1',
                     help='address to listen on. Hosted, keep the default and put a reverse proxy (HTTPS, logins) in front')
@@ -1542,10 +1548,10 @@ def main():
     server = ThreadingHTTPServer((args.bind, args.port), Handler)
     server.daemon_threads = True
     if HOSTED:
-        print('Denistone Pedal Creator, hosted: http://%s:%d  (put a reverse proxy with HTTPS and logins in front)' % (args.bind, args.port))
+        print('Denistone Pedal Creator %s, hosted: http://%s:%d  (put a reverse proxy with HTTPS and logins in front)' % (VERSION, args.bind, args.port))
         print('Workspaces: %s' % WORKSPACES)
     else:
-        print('Denistone Pedal Creator: http://localhost:%d  (Chrome or Edge, for Web Serial)' % args.port)
+        print('Denistone Pedal Creator %s: http://localhost:%d  (Chrome or Edge, for Web Serial)' % (VERSION, args.port))
     print('Samples: %s' % (', '.join(sample_dirs) or 'none (use --samples DIR)'))
     try:
         server.serve_forever()

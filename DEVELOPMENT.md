@@ -278,9 +278,13 @@ for an onset estimated without a clear attack. Add and edit them in the web app'
 ### Web app
 
 ```bash
-python3 software/tools/web/serve.py            # then open http://localhost:8000 in Chrome or Edge
-python3 software/tools/web/serve.py --samples ~/my_wavs   # other sample folders (default: samples/ and ../IDMT-SMT-GUITAR_V2)
+python3 serve.py                       # then open http://localhost:8000 in Chrome or Edge
+python3 serve.py --samples ~/my_wavs   # other sample folders (default: samples/ and ../IDMT-SMT-GUITAR_V2)
 ```
+
+`serve.py` at the top of the repository is a shortcut for `software/tools/web/serve.py`, with the same options.
+The app's version is in `VERSION` at the top of the repository: the page shows it in its header, and
+`python3 serve.py --version` prints it.
 
 Your own files can live in this repository's folder: choose it as the web app's folder and it keeps `chains/`,
 `presets/`, `triggers/`, `builds/` and `samples/` here (all git-ignored, so they stay on this computer).

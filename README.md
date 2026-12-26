@@ -16,7 +16,7 @@ started as a fork of [GuitarML/GuitarPedalSTM32](https://github.com/GuitarML/Gui
 ```bash
 git clone --recurse-submodules https://github.com/buccasam/denistone-pedal-creator.git
 cd denistone-pedal-creator
-python3 software/tools/web/serve.py      # then open http://localhost:8000 in Chrome or Edge
+python3 serve.py      # then open http://localhost:8000 in Chrome or Edge
 ```
 
 What each part needs (the Arm toolchain, `make`, `g++`, Python) is in [DEVELOPMENT.md](DEVELOPMENT.md).

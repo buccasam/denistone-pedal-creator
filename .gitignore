@@ -1,0 +1,21 @@
+# Editor local history
+.history/
+
+# Build output (firmware, render tool, virtual pedal, bench)
+build/
+
+# Your own files: the web app's folder (WORKFLOW.md, "Files"). Choose this repository's folder in the web app
+# and it saves chains, presets, triggers and builds here; samples/ is also where serve.py looks for audio.
+# Kept on this computer, not shared.
+/chains/
+/presets/
+/envshapes/
+/triggers/
+/builds/
+/samples/
+
+software/tools/pitch/cache/
+__pycache__/
+
+# The web app's hosted mode: one workspace per user (software/tools/web/serve.py --hosted)
+/workspaces/

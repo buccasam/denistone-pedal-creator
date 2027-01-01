@@ -1119,7 +1119,7 @@ let inputDb = -120;  // The loudest level in the last report: the pedal's @env, 
 // them the input level, so you can see what makes them fire.
 function envBox() {
   const box = h('div', { className: 'module env-box' });
-  const input = levelBar('#4f8cff', 'The input level (RMS, -80..0 dB); the marks are the trigger levels');
+  const input = levelBar('#6ea3ee', 'The input level (RMS, -80..0 dB); the marks are the trigger levels');
   input.dataset.input = '1';
   ENVS.forEach((env, i) => {
     const mark = h('span', { className: 'mark' });

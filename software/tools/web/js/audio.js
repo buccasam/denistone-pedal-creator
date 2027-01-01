@@ -200,9 +200,9 @@ function setup(canvas) {
   return { g, w, h };
 }
 
-const COLORS = { dry: 'rgba(154,163,173,0.75)', wet: 'rgba(47,196,178,0.85)', grid: '#262c33', text: '#7c8792' };
+const COLORS = { dry: 'rgba(152,163,177,0.75)', wet: 'rgba(205,149,76,0.85)', grid: '#2a3748', text: '#98a3b1' };
 
-// The waveform: before (grey) and after (teal), or one sample alone (opts.single). opts.view: {t0, t1}, the
+// The waveform: before (grey) and after (amber), or one sample alone (opts.single). opts.view: {t0, t1}, the
 // seconds shown (zoom); opts.labels: [{on, end, text, chosen}] shaded under it; opts.sel: {a, b}, a selection
 const peaks = new WeakMap();  // AudioBuffer -> its peak, for a scale that doesn't change while zooming
 function peakOf(buf) {
@@ -220,9 +220,9 @@ export function drawWave(canvas, buffers, position = null, opts = {}) {
   for (const [i, l] of (opts.labels ?? []).entries()) {
     const a = xOf(l.on), b = xOf(l.end);
     if (b < 0 || a > w) continue;
-    g.fillStyle = l.chosen ? 'rgba(240,176,74,0.22)' : i % 2 ? 'rgba(79,140,255,0.10)' : 'rgba(79,140,255,0.17)';
+    g.fillStyle = l.chosen ? 'rgba(242,209,92,0.22)' : i % 2 ? 'rgba(110,163,238,0.10)' : 'rgba(110,163,238,0.17)';
     g.fillRect(a, 0, b - a, h - 14);
-    g.fillStyle = l.chosen ? '#f0b04a' : '#8fb3ff';
+    g.fillStyle = l.chosen ? '#f2d15c' : '#a9c9f8';
     g.fillRect(a, 0, 1, h - 14);
     g.save(); g.beginPath(); g.rect(a, 0, Math.max(0, b - a), top); g.clip();
     g.fillText(l.text, a + 3, 11);

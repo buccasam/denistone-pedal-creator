@@ -168,7 +168,7 @@ export class PedalView {
   // ---- Footswitches ----
   makeFootswitch(f, i) {
     const g = el('g', { style: 'cursor: pointer' }, this.svg);
-    const shade = el('circle', { cx: f.x, cy: f.y, r: f.r * 0.75, fill: 'url(#press)', opacity: 0, stroke: '#2fc4b2', 'stroke-width': 3, 'stroke-opacity': 0.8 }, g);
+    const shade = el('circle', { cx: f.x, cy: f.y, r: f.r * 0.75, fill: 'url(#press)', opacity: 0, stroke: '#e9b76f', 'stroke-width': 3, 'stroke-opacity': 0.8 }, g);
     const hit = el('circle', { cx: f.x, cy: f.y, r: f.r, fill: 'transparent' }, g);
     const cap = this.caption(f.x, f.y + f.r + 6, this.svg);
     const fs = { shade, cap, down: false };

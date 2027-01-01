@@ -13,7 +13,7 @@ export const INSTRUMENTS = {
 };
 export const FRETS = 24;
 
-const COLORS = { held: '#2fc4b2', main: '#f0b04a', raw: 'rgba(79,140,255,.45)', text: '#dde3ea', dim: '#8c96a1', line: '#343a42' };
+const COLORS = { held: '#6fc2ad', main: '#e9b76f', raw: 'rgba(110,163,238,.45)', text: '#efe8db', dim: '#98a3b1', line: '#2a3748' };
 
 // ---- Chords ----
 
@@ -68,13 +68,13 @@ export function drawTuner(canvas, cents) {
   const { ctx, w, h } = fit(canvas);
   ctx.clearRect(0, 0, w, h);
   const pad = 24, mid = w / 2, xOf = (c) => mid + (c / 50) * (mid - pad), base = h - 18;
-  ctx.fillStyle = 'rgba(47,196,178,.18)';
+  ctx.fillStyle = 'rgba(111,194,173,.18)';
   ctx.fillRect(xOf(-5), 4, xOf(5) - xOf(-5), base - 4);
   ctx.font = '10px system-ui';
   ctx.textAlign = 'center';
   for (let c = -50; c <= 50; c += 5) {
     const major = c % 10 === 0;
-    ctx.strokeStyle = c === 0 ? COLORS.text : major ? '#6b7480' : COLORS.line;
+    ctx.strokeStyle = c === 0 ? COLORS.text : major ? '#66727f' : COLORS.line;
     ctx.lineWidth = c === 0 ? 2 : 1;
     ctx.beginPath();
     ctx.moveTo(xOf(c), base - (c === 0 ? base - 4 : major ? 14 : 8));
@@ -91,7 +91,7 @@ export function drawTuner(canvas, cents) {
   ctx.fillText('♯', w - pad / 2, base / 2 + 5);
   if (cents == null) return;
   const c = Math.max(-50, Math.min(50, cents)), a = Math.abs(cents);
-  const color = a <= 5 ? COLORS.held : a <= 15 ? COLORS.main : '#e0605a';
+  const color = a <= 5 ? COLORS.held : a <= 15 ? COLORS.main : '#ff7b72';
   ctx.strokeStyle = color;
   ctx.lineWidth = 4;
   ctx.lineCap = 'round';
@@ -146,10 +146,10 @@ export function drawKeyboard(canvas, low, high, held, main) {
   whites.forEach((m, i) => {
     const x = i * kw;
     xOf.set(m, x);
-    ctx.fillStyle = lit.get(m) ?? '#e9edf1';
+    ctx.fillStyle = lit.get(m) ?? '#efe8db';
     ctx.fillRect(x + 0.5, 0, kw - 1, h);
     if (m % 12 === 0 || lit.has(m)) {
-      ctx.fillStyle = lit.has(m) ? '#101316' : '#7a838d';
+      ctx.fillStyle = lit.has(m) ? '#0a1017' : '#66727f';
       ctx.font = `${Math.min(11, kw * 0.55)}px system-ui`;
       ctx.textAlign = 'center';
       ctx.fillText(lit.has(m) ? noteName(m) : 'C' + (m / 12 - 1), x + kw / 2, h - 5);
@@ -158,10 +158,10 @@ export function drawKeyboard(canvas, low, high, held, main) {
   for (let m = low; m <= high; m++) {
     if (!isBlack(m) || !xOf.has(m - 1)) continue;
     const x = xOf.get(m - 1) + kw * 0.68;
-    ctx.fillStyle = lit.get(m) ?? '#1b1f24';
+    ctx.fillStyle = lit.get(m) ?? '#172230';
     ctx.fillRect(x, 0, kw * 0.64, h * 0.6);
     if (lit.has(m)) {
-      ctx.fillStyle = '#101316';
+      ctx.fillStyle = '#0a1017';
       ctx.font = `${Math.min(9, kw * 0.45)}px system-ui`;
       ctx.textAlign = 'center';
       ctx.fillText(NAMES[m % 12], x + kw * 0.32, h * 0.6 - 4);
@@ -180,7 +180,7 @@ export function drawFretboard(canvas, instrument, held, main) {
   const yOf = (s) => top + (strings.length - 1 - s) * sh;
   const xOf = (fret) => left + (fret + 0.5) * fw;
   // Inlays
-  ctx.fillStyle = '#2a3037';
+  ctx.fillStyle = '#2a3748';
   for (const f of [3, 5, 7, 9, 12, 15, 17, 19, 21, 24]) {
     const double = f === 12 || f === 24;
     for (const dy of double ? [-0.25, 0.25] : [0]) {
@@ -190,7 +190,7 @@ export function drawFretboard(canvas, instrument, held, main) {
     }
   }
   // Frets, the nut, fret numbers
-  ctx.strokeStyle = '#4a525c';
+  ctx.strokeStyle = '#47566a';
   ctx.fillStyle = COLORS.dim;
   ctx.font = '10px system-ui';
   ctx.textAlign = 'center';
@@ -205,7 +205,7 @@ export function drawFretboard(canvas, instrument, held, main) {
   }
   // Strings, with their names
   strings.forEach((open, s) => {
-    ctx.strokeStyle = '#8c96a1';
+    ctx.strokeStyle = '#98a3b1';
     ctx.lineWidth = 0.8 + (strings.length - 1 - s) * 0.3;  // Low strings thicker
     ctx.beginPath();
     ctx.moveTo(left, yOf(s));
@@ -227,14 +227,14 @@ export function drawFretboard(canvas, instrument, held, main) {
       ctx.beginPath();
       ctx.arc(xOf(fret), yOf(s), r, 0, 2 * Math.PI);
       ctx.fill();
-      ctx.fillStyle = '#101316';
+      ctx.fillStyle = '#0a1017';
       ctx.font = `600 ${Math.round(r * 0.9)}px system-ui`;
       ctx.fillText(NAMES[((m % 12) + 12) % 12], xOf(fret), yOf(s) + r * 0.33);
     });
   });
 }
 
-// The whole clip: time across, notes up the side. Faint blue: what each frame found; teal bars: the held
+// The whole clip: time across, notes up the side. Faint blue: what each frame found; green bars: the held
 // notes (amber where it's the main one). Drawn once into an offscreen canvas; drawRoll adds the playhead
 export function renderRoll(canvas, data, low, high) {
   const { ctx, w, h } = fit(canvas);
@@ -253,7 +253,7 @@ export function renderRoll(canvas, data, low, high) {
   // Note rows: black keys darker, a line and a label at each C
   for (let m = low; m <= high; m++) {
     if (isBlack(m)) {
-      o.fillStyle = '#14181c';
+      o.fillStyle = '#101924';
       o.fillRect(left, yOf(m), w - left, rh);
     }
     if (m % 12 === 0) {

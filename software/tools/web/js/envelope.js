@@ -130,8 +130,8 @@ export class EnvScope {
     g.font = '11px system-ui, sans-serif';
 
     // Grid: dB on the left, envelope 0..1 on the right
-    g.strokeStyle = '#2a3037';
-    g.fillStyle = '#8c96a1';
+    g.strokeStyle = '#2a3748';
+    g.fillStyle = '#98a3b1';
     g.lineWidth = 1;
     for (let db = DB_MIN; db <= DB_MAX; db += 10) {
       const y = Math.round(this.y(db, h)) + 0.5;
@@ -185,7 +185,7 @@ export class EnvScope {
       });
 
       // Input level
-      g.strokeStyle = '#4f8cff';
+      g.strokeStyle = '#6ea3ee';
       g.lineWidth = 1.5;
       g.beginPath();
       visible.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](x(p.t), this.y(Math.max(DB_MIN, p.lvl), h)));
@@ -216,7 +216,7 @@ export class EnvScope {
     });
 
     if (!visible.length) {
-      g.fillStyle = '#8c96a1';
+      g.fillStyle = '#98a3b1';
       g.textAlign = 'center';
       g.fillText('No input yet: press ▶ (top right, Samples Mode), or connect the pedal and play', (left + right) / 2, h / 4);  // Above the trigger lines' usual place
     }
@@ -234,7 +234,7 @@ export function drawCurve(canvas, l, color, active) {
   const pad = 4, top = 6, bottom = h - 14;
   const x = (ms) => pad + (ms / total) * (w - 2 * pad);
   const y = (v) => bottom - v * (bottom - top);
-  g.strokeStyle = '#2a3037';
+  g.strokeStyle = '#2a3748';
   g.beginPath(); g.moveTo(pad, y(0)); g.lineTo(w - pad, y(0)); g.moveTo(pad, y(1)); g.lineTo(w - pad, y(1)); g.stroke();
   g.strokeStyle = color;
   g.globalAlpha = active ? 1 : 0.4;
@@ -252,7 +252,7 @@ export function drawCurve(canvas, l, color, active) {
   for (let i = 1; i <= steps; i++) g.lineTo(x(l.attack + l.hold + (l.release * i) / steps), y(l.holdEnd * (1 - shape(l.rCurve, i / steps))));
   g.stroke();
   g.globalAlpha = 1;
-  g.fillStyle = '#8c96a1';
+  g.fillStyle = '#98a3b1';
   g.font = '10px system-ui, sans-serif';
   const ms = (v) => (v >= 1000 ? `${(v / 1000).toFixed(2)} s` : `${Math.round(v)} ms`);
   g.textAlign = 'left';

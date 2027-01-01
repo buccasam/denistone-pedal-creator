@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>Denistone Pedal Creator</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a1017">
 <link rel="icon" href="img/favicon.ico" sizes="16x16 32x32 48x48">
 <link rel="icon" href="img/icon-192.png" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
@@ -12,7 +13,7 @@
 <body>
 <header>
   <div class="session-row">
-    <h1>Denistone Pedal Creator <span id="app-version" class="app-version" title="This version of the app"></span></h1>
+    <h1><img src="img/logo-mark.webp" width="34" height="34" alt="">Denistone Pedal Creator <span id="app-version" class="app-version" title="This version of the app"></span></h1>
     <button id="mode-btn" class="session-pick" title="How you hear the pedal: change it here (asks before losing unsaved work)">Mode</button>
     <label class="session-pick" title="The pedal the chain is for: decides the CPU budget and what fits">Hardware
       <select id="hw-select"></select></label>
@@ -391,7 +392,7 @@
         <canvas id="pitch-frets"></canvas>
       </div>
       <div class="panel pitch-roll-panel">
-        <div class="panel-head"><h2>Notes over time</h2><span class="hint"><span class="file-only">Click to jump there.</span><span class="live-only">The last 10 seconds.</span> Faint blue: each reading; teal: the notes shown (amber: the lead note)</span></div>
+        <div class="panel-head"><h2>Notes over time</h2><span class="hint"><span class="file-only">Click to jump there.</span><span class="live-only">The last 10 seconds.</span> Faint blue: each reading; green: the notes shown (amber: the lead note)</span></div>
         <canvas id="pitch-roll"></canvas>
       </div>
     </div>
@@ -461,7 +462,7 @@
           <label title="Notes that may or may not sound (a string still ringing, a strong harmonic): neither credit nor error">Optional <input id="label-optional" size="10" spellcheck="false"></label>
           <button id="label-suggest" title="Run the chord detector (preset Chords) over the selection and fill in the notes it found most of the time: check them!">Suggest</button>
           <button id="label-add" class="primary">Add</button>
-          <button id="label-update" title="Change the chosen label (amber)">Update</button>
+          <button id="label-update" title="Change the chosen label (yellow)">Update</button>
           <button id="label-delete">✕ Delete</button>
           <button id="label-save" title="Write this sample's labels to tools/pitch/labels.json, which tools/pitch/eval.py scores the detector against">Save labels</button>
           <span class="hint" id="label-msg"></span>

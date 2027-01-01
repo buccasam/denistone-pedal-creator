@@ -9,11 +9,31 @@ namespace {
 const char *const kSourceNames[] = {
     "knob1", "knob2", "knob3", "knob4", "knob5", "knob6", "exp", "fs1", "fs2", "tog1", "tog2",
     "lfoA", "lfoB", "lfoC", "lfoD", "lfoE", "lfoF", "lfoG", "lfoH", "env1", "env2", "env3", "env4",
-    "beat", "engaged",
+    "beat", "engaged", "none",
 };
 static_assert(sizeof(kSourceNames) / sizeof(kSourceNames[0]) == (size_t) ModSource::Count, "a name per source");
 const char *const kModeNames[] = {"abs", "offset", "trigger", "range", "long", "double"};
 const char *const kPartNames[] = {"", "lo", "hi", "centre", "width"};
+const char *const kCurveNames[] = {"lin", "log", "exp"};
+
+// The exp curve, (81^u - 1) / 80, at 33 even steps, worked out by the compiler: 0.1 at the middle. Straight lines
+// between them are within 0.25% of it. log is the same table read from the other end.
+constexpr int kCurveSteps = 32;
+struct CurveTable {
+    float y[kCurveSteps + 1];
+};
+constexpr CurveTable MakeCurve()
+{
+    CurveTable t{};
+    double v = 1.0;
+    for (int i = 0; i <= kCurveSteps; i++) {
+        t.y[i] = (float) ((v - 1.0) / 80.0);
+        v *= 1.1472026904398771;  // 81^(1/32)
+    }
+    t.y[kCurveSteps] = 1.0f;
+    return t;
+}
+constexpr CurveTable kExpCurve = MakeCurve();
 
 constexpr float kTakeoverWindow = 0.02f;  // A knob within 2% of the value takes over
 constexpr float kJoinMove = 0.02f;  // A knob turned this far brings along the other parameters it drives
@@ -88,6 +108,17 @@ void ModMatrix::SetExpRange(float heel, float toe)
 
 // ---- Routes ----
 
+float ModMatrix::Shape(RouteCurve c, float u)
+{
+    if (c == RouteCurve::Lin) return u;
+    u = u < 0.0f ? 0.0f : (u > 1.0f ? 1.0f : u);
+    float x = (c == RouteCurve::Log ? 1.0f - u : u) * (float) kCurveSteps;
+    int i = (int) x;
+    if (i >= kCurveSteps) i = kCurveSteps - 1;
+    float y = kExpCurve.y[i] + (kExpCurve.y[i + 1] - kExpCurve.y[i]) * (x - (float) i);
+    return c == RouteCurve::Log ? 1.0f - y : y;
+}
+
 Route *ModMatrix::BeginEdit()
 {
     int next = 1 - active_;
@@ -101,7 +132,8 @@ void ModMatrix::EndEdit()
     active_ = (uint8_t) (1 - active_);
 }
 
-int ModMatrix::AddRoute(ModSource src, int dest, float amount, RouteMode mode, float lo, float hi, RoutePart part)
+int ModMatrix::AddRoute(ModSource src, int dest, float amount, RouteMode mode, float lo, float hi, RoutePart part,
+                        RouteCurve curve)
 {
     if (RouteCount() >= kMaxRoutes) return -1;
     bool sweep = mode == RouteMode::Offset || mode == RouteMode::Range;
@@ -109,7 +141,7 @@ int ModMatrix::AddRoute(ModSource src, int dest, float amount, RouteMode mode, f
     Route *t = BeginEdit();
     int next = 1 - active_;
     size_t index = counts_[next]++;
-    t[index] = {src, (int16_t) dest, amount, mode, lo, hi, false, -1.0f, part};
+    t[index] = {src, (int16_t) dest, amount, mode, lo, hi, false, -1.0f, part, curve};
     heldAt_[(int) src] = out_[(int) src];
     // Switches act when they next move (or on PickAll/PickSource); knobs wait for takeover
     if (!IsContinuous(src)) t[index].lastPos = AbsPos(t[index]);
@@ -230,6 +262,7 @@ void ModMatrix::ControlUpdate(uint32_t nowMs, TriggerHandler onTapTempo)
     for (size_t i = 0; i < n; i++) {
         Route &r = t[i];
         int s = (int) r.src;
+        if (r.src == ModSource::None) continue;  // Not even on PickAll: the parameter keeps its value
         if (r.mode == RouteMode::Trigger) {
             if (!rising_[s]) continue;
             if (r.dest == kDestTempoTap) {
@@ -292,7 +325,7 @@ void ModMatrix::DriveEnds(const Route *const *parts, size_t n, int dest, float *
     for (size_t i = 0; i < n; i++) {
         const Route &r = *parts[i];
         if (r.dest != dest) continue;
-        float v = r.lo + (r.hi - r.lo) * Unit(r.src);
+        float v = r.lo + (r.hi - r.lo) * Shape(r.curve, Unit(r.src));
         switch (r.part) {
         case RoutePart::Lo:     *lo = v; break;
         case RoutePart::Hi:     *hi = v; break;
@@ -327,7 +360,7 @@ void ModMatrix::ComputeOffsets(float *offsets, size_t count)
         } else if (r.mode == RouteMode::Range) {
             float lo = r.lo, hi = r.hi;
             if (nParts) DriveEnds(parts, nParts, r.dest, &lo, &hi);
-            float pos = lo + (hi - lo) * Unit(r.src);
+            float pos = lo + (hi - lo) * Shape(r.curve, Unit(r.src));
             pos = pos < 0.0f ? 0.0f : (pos > 1.0f ? 1.0f : pos);
             offsets[r.dest] += pos - registry_->BasePos(r.dest);
         }
@@ -368,6 +401,22 @@ bool ModMatrix::ParsePart(const char *name, RoutePart *p)
     for (int i = 1; i < (int) (sizeof(kPartNames) / sizeof(kPartNames[0])); i++) {
         if (strcasecmp(name, kPartNames[i]) == 0) {
             *p = (RoutePart) i;
+            return true;
+        }
+    }
+    return false;
+}
+
+const char *ModMatrix::CurveName(RouteCurve c)
+{
+    return kCurveNames[(int) c];
+}
+
+bool ModMatrix::ParseCurve(const char *name, RouteCurve *c)
+{
+    for (int i = 0; i < (int) (sizeof(kCurveNames) / sizeof(kCurveNames[0])); i++) {
+        if (strcasecmp(name, kCurveNames[i]) == 0) {
+            *c = (RouteCurve) i;
             return true;
         }
     }

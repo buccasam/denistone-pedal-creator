@@ -29,6 +29,12 @@
 //                   it either side; which end is the higher one stays as it is)
 // What isn't driven stays as the range has it. A route to a part does nothing while the parameter has no range.
 //
+// How the source's travel maps onto the way from lo to hi (RouteCurve; abs and range routes):
+//   lin   evenly (along the parameter's own curve: a frequency in Hz is already even in octaves)
+//   exp   slowly at first, then fast: halfway is 10% of the way from lo to hi, like an audio-taper pot
+//   log   the mirror image: fast at first, then slowly, halfway is 90%
+// It always starts from lo, so with the ends swapped it's the high one that has the fine or the coarse part.
+//
 // One knob on several parameters (abs) moves them together: once it has taken over one of them, turning it on takes
 // over the others, each between its own ends (so one can go up as the other goes down).
 //
@@ -58,6 +64,7 @@ enum class ModSource : uint8_t {
     Env1, Env2, Env3, Env4,                          // Set by the engine's input envelopes, 0..1
     Beat,     // 1 at the start of each beat, for a moment: a tempo LED
     Engaged,  // 1 while the chain's effects are on (chain.on)
+    None,     // No control: an abs route from it only keeps the range and curve of the parameter's slider in the web app
     Count
 };
 
@@ -72,6 +79,8 @@ constexpr int kDestTempoTap = -2;  // Destination "tempo.tap"
 // What of the destination a route drives: the parameter itself, or a part of the range that sweeps it
 enum class RoutePart : uint8_t { Value, Lo, Hi, Centre, Width };
 
+enum class RouteCurve : uint8_t { Lin, Log, Exp };
+
 struct Route {
     ModSource    src;
     int16_t   dest;    // Parameter index, or kDestTempoTap
@@ -82,6 +91,7 @@ struct Route {
     bool  picked;      // Soft takeover done: the source now controls the parameter
     float lastPos;     // Position last applied (or seen, before takeover); -1 = none yet
     RoutePart part;
+    RouteCurve curve;
 };
 
 class ModMatrix {
@@ -112,7 +122,7 @@ public:
     // sweep per parameter: two would add up to nonsense), the same for a part. lo and hi are positions (a width:
     // 0..1); offset routes ignore them. A part other than Value needs mode range.
     int          AddRoute(ModSource src, int dest, float amount, RouteMode mode, float lo = 0.0f, float hi = 1.0f,
-                          RoutePart part = RoutePart::Value);
+                          RoutePart part = RoutePart::Value, RouteCurve curve = RouteCurve::Lin);
     int          SweepOf(int dest, RoutePart part = RoutePart::Value) const;  // Index of the offset/range route on it, or -1
     bool         SetRange(size_t index, float lo, float hi);  // A range, abs or trigger route's ends, as positions
     bool         RemoveRoute(size_t index);
@@ -142,6 +152,11 @@ public:
     static bool        ParseMode(const char *name, RouteMode *m);
     static const char *PartName(RoutePart p);  // "lo"; "" for Value
     static bool        ParsePart(const char *name, RoutePart *p);
+    static const char *CurveName(RouteCurve c);  // "lin", "log", "exp"
+    static bool        ParseCurve(const char *name, RouteCurve *c);
+
+    // u (0..1) along a route's curve, 0..1: from a table, so the audio side never calls powf
+    static float Shape(RouteCurve c, float u);
 
 private:
     static bool IsContinuous(ModSource s) { return s <= ModSource::Exp || s >= ModSource::LfoA; }
@@ -150,7 +165,7 @@ private:
     // negative turns it around
     float AbsPos(const Route &r) const
     {
-        float v = out_[(int) r.src];
+        float v = Shape(r.curve, out_[(int) r.src]);
         float u = r.amount >= 0.0f ? r.amount * v : 1.0f + r.amount * v;
         return r.lo + (r.hi - r.lo) * u;
     }

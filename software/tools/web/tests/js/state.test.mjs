@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { PedalState, toPos, fromPos, fmt, display, routeCommand, controlPos, controlFor } from '../../js/state.js';
+import { PedalState, toPos, fromPos, fmt, display, routeCommand, controlPos, controlFor, shape, unshape } from '../../js/state.js';
 
 function load(chain) {
   const lines = readFileSync(new URL(`../fixtures/${chain}.txt`, import.meta.url), 'utf8').split('\n');
@@ -106,6 +106,44 @@ test('routeCommand: the short form for a whole-range control, ends otherwise', (
     'route knob1 flinch.duty abs 50 150');
   assert.equal(routeCommand({ src: 'lfoA', dest: p.id, mode: 'range', amount: 1, lo: 10, hi: 200 }, p),
     'route lfoA flinch.duty range 10 200');
+});
+
+test('route curves: log and exp, there and back, in commands and in sweeps', () => {
+  assert.equal(shape(undefined, 0.3), 0.3);
+  assert.ok(Math.abs(shape('exp', 0.5) - 0.1) < 1e-9 && Math.abs(shape('log', 0.5) - 0.9) < 1e-9);
+  for (const c of ['lin', 'log', 'exp']) {
+    for (const u of [0, 0.2, 0.5, 0.9, 1]) assert.ok(Math.abs(unshape(c, shape(c, u)) - u) < 1e-9, `${c} ${u}`);
+  }
+  const { s } = load('flinch');
+  s.apply('unroute all');
+  for (const line of ['route knob1 flinch.duty 1 abs exp', 'route knob2 flinch.edge abs 1 6 log', 'route lfoA flinch.mix range 0 1 exp']) {
+    assert.equal(s.apply(line), null);
+    assert.ok(s.dump().includes(line), line);
+  }
+  const duty = s.routes[0], p = s.byId.get('flinch.duty');
+  assert.ok(Math.abs(controlPos(p, duty, 0.5) - 0.1) < 1e-9);
+  assert.ok(Math.abs(controlFor(p, duty, 0.1) - 0.5) < 1e-9);
+  s.sources.lfoA = 0;
+  assert.ok(Math.abs(s.valueNow('flinch.mix') - 0.1) < 1e-9);
+  s.apply('range 2 0.2 0.4');
+  assert.ok(s.dump().includes('route lfoA flinch.mix range 0.2 0.4 exp'));
+  s.apply('route 3 knob3 flinch.hold 1 abs lin');
+  assert.equal(s.routes[3].curve, undefined);
+  assert.match(s.apply('route fs1 flinch.hold trigger exp'), /no curve/);
+  assert.equal(s.curves, false);  // The fixture's list is from before curves
+});
+
+test('a route from none: the slider\'s range and curve, kept in dumps, driving nothing', () => {
+  const { s } = load('flinch');
+  s.apply('unroute all');
+  const before = s.byId.get('flinch.duty').value;
+  assert.equal(s.apply('route 0 none flinch.duty abs 50 150 exp'), null);
+  assert.ok(s.dump().includes('route none flinch.duty abs 50 150 exp'));
+  assert.equal(s.byId.get('flinch.duty').value, before);
+  assert.equal(s.routesTo('flinch.duty').length, 0);
+  assert.equal(s.sliderOf('flinch.duty').hi, 150);
+  assert.match(s.apply('route none flinch.edge range 1 2'), /only takes mode abs/);
+  assert.match(s.apply('route none flinch.edge'), /only takes mode abs/);
 });
 
 test('offline switches: a footswitch held sets its abs routes, toggles flip triggers', () => {

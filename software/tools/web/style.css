@@ -196,30 +196,53 @@ body:not(.offline):not(.virtual) .offline-only { display: none; }
 .row-controls input[type=number] { width: 56px; }
 #bpm { width: 72px; }
 
-/* A parameter's route: the chip at the end of its row, and the editor it opens under the row */
+/* A parameter's route: the gear at the end of its row, and the popup it opens */
 .param { grid-template-columns: 100px 1fr 80px 64px; }
 .param .pval { width: 80px; }
-.route-chip { padding: 0 4px; font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.route-chip { padding: 0 4px; font-size: 11px; color: var(--dim); display: flex; align-items: center; justify-content: center; gap: 3px;
+  min-width: 0; height: 20px; }
+.route-chip .gear { font-size: 14px; line-height: 1; }
+.route-chip.on .gear { font-size: 11px; opacity: .75; }
+.route-chip .by { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.route-chip.own { color: var(--accent); border-color: var(--accent); }  /* Nothing drives it, but its slider has a range or curve */
+.route-chip:hover { color: var(--text); }
+.route-chip.open { outline: 2px solid var(--accent); outline-offset: 1px; }
 .route-chip.on { color: #fff; background: #233f5e; border-color: var(--accent2); }
 .route-chip.ctl { background: #233f3b; border-color: var(--accent); }
 .route-chip.env { background: #4a3a1c; border-color: var(--warn); }
 .route-chip.env.env2 { background: #4a1f22; border-color: var(--err); }  /* Envelope 2 is red, as on its graph */
 .route-chip.env.env3 { background: #1f4a2a; border-color: #5ad17a; }
 .route-chip.env.env4 { background: #3e1f4a; border-color: #d77cff; }
-.route-edit { margin: 2px 0 8px 18px; padding: 8px 10px; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px;
-  display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
-.route-edit .seg { display: flex; gap: 0; }
-.route-edit .seg button { border-radius: 0; padding: 2px 10px; font-size: 12px; }
-.route-edit .seg button:first-child { border-radius: 5px 0 0 5px; }
-.route-edit .seg button:last-child { border-radius: 0 5px 5px 0; }
-.route-edit .seg button.on { background: #1d5f58; border-color: var(--accent); }
-.route-edit .line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.route-edit .line input { width: 80px; }
-.route-edit .sweep-end .end-name { width: 46px; }
-.route-edit .sweep-end { gap: 6px; }
-.route-edit .sweep-end input { width: 54px; }
-.route-edit .sweep-end select { width: 96px; }
-.route-edit .hint { margin: 0; }
+.route-pop { position: fixed; z-index: 9; width: 372px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto;
+  background: var(--panel2); border: 1px solid #4a525c; border-radius: 10px; box-shadow: 0 12px 36px rgba(0,0,0,.55); font-size: 13px; }
+.route-pop header { display: flex; align-items: baseline; gap: 8px; padding: 10px 12px 8px; }
+.route-pop header b { font-size: 14px; }
+.route-pop .close { margin-left: auto; border: 0; background: none; color: var(--dim); padding: 2px 6px; }
+.route-pop .close:hover { color: var(--text); }
+.route-pop section { border-top: 1px solid var(--line); padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+.route-pop h4 { margin: 0; font-size: 12px; font-weight: 600; color: var(--dim); }
+.route-pop .seg button { padding: 3px 11px; }
+.route-pop .seg button:not(:first-child) { border-left: 0; }
+.route-pop section > .seg button { flex: 1; white-space: nowrap; }
+.route-pop .line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.route-pop .line input { width: 72px; }
+.route-pop .sweep-end { gap: 6px; }
+.route-pop .sweep-end .end-name { width: 46px; }
+.route-pop .sweep-end input { width: 54px; }
+.route-pop .sweep-end select { width: 92px; }
+.route-pop .hint { margin: 0; }
+.map-types { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.map-types button { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 4px; }
+.map-types svg { width: 48px; height: 30px; }
+.map-types path { fill: none; stroke: var(--dim); stroke-width: 2; stroke-linecap: round; }
+.map-types button.on { background: #1d5f58; border-color: var(--accent); color: #fff; }
+.map-types button.on path { stroke: #fff; }
+.map-types .about { font-size: 11px; color: var(--dim); }
+.map-types button.on .about { color: #cfe9e5; }
+.map-stops { display: grid; grid-template-columns: repeat(5, 1fr); font-variant-numeric: tabular-nums; }
+.map-stops span { display: flex; flex-direction: column; align-items: center; min-width: 0; }
+.map-stops small { color: var(--dim); font-size: 11px; }
+.map-stops b { font-weight: 500; font-size: 12px; white-space: nowrap; }
 
 /* Input envelopes, live, in the parameters */
 .env-live { display: grid; grid-template-columns: 18px 90px 145px 100px 60px minmax(0, 1fr); max-width: 780px; gap: 8px; align-items: center; padding: 3px 0; font-size: 13px; }

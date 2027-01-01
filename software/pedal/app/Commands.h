@@ -13,6 +13,11 @@
 //   route <src> <dest> <mode> <lo> <hi>     abs, trigger, long or double between two values
 //   route <src> <dest> range <lo> <hi>      sweep dest between two values: route lfoA lpf.freq range 300 3000.
 //                                           One offset/range route per parameter
+//   route ... lin|log|exp                   last word of an abs or range route: how the source's travel maps onto
+//                                           it. exp: slow at first, then fast; log: fast at first, then slow.
+//                                           lin when left out
+//   route none <dest> abs <lo> <hi> [curve] no control: only the range and curve of dest's slider in the web app,
+//                                           kept here so presets have them. Never changes dest
 //   range <n> <lo> <hi>                     new ends for range route n
 //   unroute <n>|all                         remove a route
 //   routes                                  list the routes

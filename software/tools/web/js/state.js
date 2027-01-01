@@ -10,6 +10,8 @@ export const LFO_NAMES = ['lfoA', 'lfoB', 'lfoC', 'lfoD', 'lfoE', 'lfoF', 'lfoG'
 export const ENV_NAMES = ['env1', 'env2', 'env3', 'env4'];
 export const SOURCES = ['knob1', 'knob2', 'knob3', 'knob4', 'knob5', 'knob6', 'exp', 'fs1', 'fs2', 'tog1', 'tog2',
   ...LFO_NAMES, ...ENV_NAMES, 'beat', 'engaged'];
+// Not a control: an abs route from it keeps the range and curve of a parameter's own slider (one that nothing drives)
+export const NO_SOURCE = 'none';
 export const MODES = ['abs', 'offset', 'trigger', 'range', 'long', 'double'];
 // Footswitch routes on a parameter: what a press does (lib/mod/ModMatrix.h)
 export const PRESS_MODES = [['trigger', 'flips on each press'], ['abs', 'while held'], ['long', 'long press'], ['double', 'double tap']];
@@ -30,6 +32,23 @@ export function fromPos(p, pos) {
   const v = p.min + pos * (p.max - p.min);
   return p.curve === 'step' ? Math.round(v) : v;
 }
+
+// How a control's travel maps onto the way between a route's ends, as ModMatrix::Shape (which reads the same curve from
+// a table): exp is slow at first, then fast (halfway is 10 %), log its mirror image. u is 0..1; unshape goes back
+const CURVE_BASE = 81;
+export const ROUTE_CURVES = ['lin', 'log', 'exp'];
+export function shape(curve, u) {
+  u = Math.min(1, Math.max(0, u));
+  const bend = (x) => (CURVE_BASE ** x - 1) / (CURVE_BASE - 1);
+  return curve === 'exp' ? bend(u) : curve === 'log' ? 1 - bend(1 - u) : u;
+}
+export function unshape(curve, y) {
+  y = Math.min(1, Math.max(0, y));
+  const back = (x) => Math.log(1 + x * (CURVE_BASE - 1)) / Math.log(CURVE_BASE);
+  return curve === 'exp' ? back(y) : curve === 'log' ? 1 - back(1 - y) : y;
+}
+// Only a control setting the value, or a sweep, has travel to bend
+export const takesCurve = (mode) => mode === 'abs' || mode === 'range';
 
 // Up to 3 decimals, like the firmware's FormatValue, but fewer for big numbers
 export function fmt(v) {
@@ -60,18 +79,19 @@ export function splitDest(dest) {
 // The command that adds a route. A control across the whole range keeps the short form ("route knob1 x 1 abs").
 export function routeCommand(r, p = null) {
   const full = p && r.mode !== 'range' && fmt(r.lo) === fmt(p.min) && fmt(r.hi) === fmt(p.max);
-  if (hasEnds(r) && !full) return `route ${r.src} ${r.dest} ${r.mode} ${fmt(r.lo)} ${fmt(r.hi)}`;
-  return `route ${r.src} ${r.dest} ${fmt(r.amount)} ${r.mode}`;
+  const curve = r.curve && r.curve !== 'lin' && takesCurve(r.mode) ? ' ' + r.curve : '';
+  if (hasEnds(r) && !full) return `route ${r.src} ${r.dest} ${r.mode} ${fmt(r.lo)} ${fmt(r.hi)}${curve}`;
+  return `route ${r.src} ${r.dest} ${fmt(r.amount)} ${r.mode}${curve}`;
 }
 
 // Where an abs route from a control at v (0..1) puts its parameter, as a position, and the other way round
 export function controlPos(p, r, v) {
   const a = toPos(p, r.lo), b = toPos(p, r.hi);
-  return a + (b - a) * Math.min(1, Math.max(0, v));
+  return a + (b - a) * shape(r.curve, v);
 }
 export function controlFor(p, r, pos) {
   const a = toPos(p, r.lo), b = toPos(p, r.hi);
-  return b === a ? 0 : Math.min(1, Math.max(0, (pos - a) / (b - a)));
+  return b === a ? 0 : unshape(r.curve, (pos - a) / (b - a));
 }
 
 // Splits a line into words, keeping "quoted strings" together
@@ -90,7 +110,7 @@ export class PedalState extends EventTarget {
     this.envelope = '';      // The envelope file the chain starts with (list's "envelope" line)
     this.params = [];         // {id, module, key, name, min, max, def, unit, curve, labels, value}
     this.byId = new Map();
-    this.routes = [];         // {src, dest, amount, mode, lo, hi}; lo/hi (parameter units) for range
+    this.routes = [];         // {src, dest, amount, mode, lo, hi, curve}; lo/hi (parameter units) for range; curve 'log', 'exp' or none
     this.modes = { fs1: 'momentary', fs2: 'momentary' };  // Older presets' "mode fs1 latch" only
     this.longpress = 1.5;  // Seconds
     this.doubletap = 0.4;
@@ -106,7 +126,7 @@ export class PedalState extends EventTarget {
   // The chain's own LFOs and input envelopes
   lfos() { return LFO_NAMES.slice(0, this.lfoCount ?? 4); }
   envs() { return ENV_NAMES.slice(0, this.envCount ?? 2); }
-  hasSource(s) { return SOURCES.includes(s) && (!LFO_NAMES.includes(s) || this.lfos().includes(s)) && (!ENV_NAMES.includes(s) || this.envs().includes(s)); }
+  hasSource(s) { return s === NO_SOURCE || SOURCES.includes(s) && (!LFO_NAMES.includes(s) || this.lfos().includes(s)) && (!ENV_NAMES.includes(s) || this.envs().includes(s)); }
 
   // What a route's ends are measured in: its parameter, or for a part of a sweep something like one
   target(dest) {
@@ -125,10 +145,14 @@ export class PedalState extends EventTarget {
     this.lfoCount = 4;  // Firmware from before "lfos" in list: always 4 and 2
     this.envCount = 2;
     this.pitch = '';
+    this.curves = false;  // Firmware from before routes had curves
+    this.sliders = false;  // ... or from before routes from none
     for (const line of lines) {
       const w = words(line);
       if (w[0] === 'chain') this.chain = w[1];
       if (w[0] === 'envelope') this.envelope = w[1];  // The envelope file the chain starts with
+      if (w[0] === 'curves') this.curves = true;
+      if (w[0] === 'sliders') this.sliders = true;
       if (w[0] === 'lfos') this.lfoCount = +w[1];
       if (w[0] === 'envelopes') this.envCount = +w[1];
       if (w[0] === 'pitch') this.pitch = line.trim().slice(6);  // The pitch settings the chain declares
@@ -182,10 +206,17 @@ export class PedalState extends EventTarget {
       case 'route': {
         let a = w.slice(1);
         if (/^\d+$/.test(a[0]) && a.length >= 3) a = a.slice(1);  // "route <n> ..." from routes/dump
+        let curve;
+        if (a.length > 2 && ROUTE_CURVES.includes(a.at(-1))) {
+          curve = a.at(-1) === 'lin' ? undefined : a.at(-1);
+          a = a.slice(0, -1);
+        }
+        const bent = curve ? { curve } : {};
         const src = a[0];
         const { id: destId, part } = splitDest(a[1] ?? '');
         const dest = part ? `${destId}.${part}` : destId;
-        if (!SOURCES.includes(src)) return `unknown source '${src}'`;
+        if (!SOURCES.includes(src) && src !== NO_SOURCE) return `unknown source '${src}'`;
+        if (src === NO_SOURCE && !a.includes('abs')) return `${src} only takes mode abs`;
         if (!this.hasSource(src)) return `this chain has ${this.lfoCount} LFOs and ${this.envCount} envelopes: no ${src}`;
         if (a[2] === 'range') {
           const p = this.target(dest);
@@ -194,7 +225,7 @@ export class PedalState extends EventTarget {
           if (lo === null || hi === null) return 'use: route <src> <dest> range <lo> <hi>';
           const clash = this.sweepClash(dest);
           if (clash) return clash;
-          this.routes.push({ src, dest, amount: 1, mode: 'range', lo, hi });
+          this.routes.push({ src, dest, amount: 1, mode: 'range', lo, hi, ...bent });
           what = 'routes';
           break;
         }
@@ -204,12 +235,12 @@ export class PedalState extends EventTarget {
         let i = 2;
         if (a[i] !== undefined && !isNaN(+a[i])) amount = +a[i++];
         if (a[i] !== undefined) mode = a[i++];
-        if (!SOURCES.includes(src)) return `unknown source '${src}'`;
         if (dest !== 'tempo.tap' && !this.byId.has(dest)) return `unknown destination '${dest}'`;
         if (mode === 'offset') {
           const clash = this.sweepClash(dest);
           if (clash) return clash;
         }
+        if (curve && !takesCurve(mode)) return `${mode} takes no curve`;
         const p = this.byId.get(dest);
         if (p && (mode === 'abs' || FLIPS.includes(mode))) {
           // Ends: as given ("route knob1 lpf.freq abs 300 3000"), else where the amount puts them
@@ -224,7 +255,7 @@ export class PedalState extends EventTarget {
             lo = fromPos(p, amount >= 0 ? 0 : 1);
             hi = fromPos(p, amount >= 0 ? amount : 1 + amount);
           }
-          this.routes.push({ src, dest, amount: 1, mode, lo, hi });
+          this.routes.push({ src, dest, amount: 1, mode, lo, hi, ...bent });
           what = 'routes';
           break;
         }
@@ -321,7 +352,7 @@ export class PedalState extends EventTarget {
     const p = this.byId.get(r.dest);
     let lo = toPos(p, r.lo), hi = toPos(p, r.hi);
     const parts = this.partsOf(r.dest);
-    const at = (x) => { const t = this.target(x.dest); return toPos(t, x.lo) + (toPos(t, x.hi) - toPos(t, x.lo)) * this.unit(x.src); };
+    const at = (x) => { const t = this.target(x.dest); return controlPos(t, x, this.unit(x.src)); };
     if (parts.lo) lo = at(parts.lo);
     if (parts.hi) hi = at(parts.hi);
     if (parts.centre || parts.width) {
@@ -339,7 +370,7 @@ export class PedalState extends EventTarget {
     const r = this.routes[this.sweepOf(id)];
     if (!p || r?.mode !== 'range') return p?.value;
     const [lo, hi] = this.endsNow(r);
-    return fromPos(p, lo + (hi - lo) * this.unit(r.src));
+    return fromPos(p, lo + (hi - lo) * shape(r.curve, this.unit(r.src)));
   }
 
   // The pedal's controls that sweep something, as commands: what a render needs to know to sound the same
@@ -369,7 +400,9 @@ export class PedalState extends EventTarget {
     return i < 0 ? null : `${id} is already swept by route ${i}: one LFO/range per parameter`;
   }
 
-  routesTo(id) { return this.routes.filter((r) => r.dest === id); }
+  // What drives a parameter, and the range and curve of its own slider, if set
+  routesTo(id) { return this.routes.filter((r) => r.dest === id && r.src !== NO_SOURCE); }
+  sliderOf(id) { return this.routes.find((r) => r.dest === id && r.src === NO_SOURCE) ?? null; }
   routesFrom(src) { return this.routes.filter((r) => r.src === src); }
 
   modules() {

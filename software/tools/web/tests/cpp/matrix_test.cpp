@@ -2,6 +2,7 @@
 // ends of a sweep. Built and run by tests/test_serve.py. Prints a line per check, returns 1 if any failed
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 
 #include "lib/mod/ModMatrix.h"
 
@@ -144,10 +145,59 @@ void TurnedInThePage()
     Near(r.Pos(kFreq), 0.3f, "which then has it");
 }
 
+void Curves()
+{
+    Near(ModMatrix::Shape(RouteCurve::Lin, 0.3f), 0.3f, "lin: as it is");
+    float worst = 0.0f, mirror = 0.0f;
+    bool rises = true;
+    for (int i = 0; i <= 1000; i++) {
+        float u = (float) i / 1000.0f;
+        float e = ModMatrix::Shape(RouteCurve::Exp, u);
+        worst = fmaxf(worst, fabsf(e - (powf(81.0f, u) - 1.0f) / 80.0f));
+        mirror = fmaxf(mirror, fabsf(1.0f - e - ModMatrix::Shape(RouteCurve::Log, 1.0f - u)));
+        if (i && e <= ModMatrix::Shape(RouteCurve::Exp, (float) (i - 1) / 1000.0f)) rises = false;
+    }
+    Near(worst, 0.0f, "exp: the table against powf");
+    Near(mirror, 0.0f, "log: its mirror image");
+    Near(rises ? 1.0f : 0.0f, 1.0f, "exp: always rises");
+    for (RouteCurve c : {RouteCurve::Log, RouteCurve::Exp}) {
+        Near(ModMatrix::Shape(c, -0.5f), 0.0f, "curves: below 0 stays at the first end");
+        Near(ModMatrix::Shape(c, 1.5f), 1.0f, "curves: above 1 stays at the second end");
+    }
+
+    Rig k;  // A knob between two ends, the second the lower one: the curve starts from the first
+    k.reg.Set(kDrive, 0.8f);
+    k.m.AddRoute(ModSource::Knob1, kDrive, 1.0f, RouteMode::Abs, 0.8f, 0.2f, RoutePart::Value, RouteCurve::Exp);
+    k.Turn(ModSource::Knob1, 0.0f, 0.5f);
+    Near(k.reg.Get(kDrive), 0.74f, "knob exp: halfway is a tenth of the way");
+    k.Turn(ModSource::Knob1, 0.5f, 1.0f);
+    Near(k.reg.Get(kDrive), 0.2f, "knob exp: reaches the other end");
+
+    Rig s;
+    s.m.AddRoute(ModSource::LfoA, kFreq, 1.0f, RouteMode::Range, 0.2f, 0.6f, RoutePart::Value, RouteCurve::Log);
+    s.m.SetLfo(0, -1.0f);
+    Near(s.Pos(kFreq), 0.2f, "LFO log: at -1");
+    s.m.SetLfo(0, 0.0f);
+    Near(s.Pos(kFreq), 0.56f, "LFO log: at 0, nine tenths of the way");
+    s.m.SetLfo(0, 1.0f);
+    Near(s.Pos(kFreq), 0.6f, "LFO log: at +1");
+    s.m.SetRange(0, 0.0f, 1.0f);
+    s.m.SetLfo(0, 0.0f);
+    Near(s.Pos(kFreq), 0.9f, "new ends keep the curve");
+
+    Rig n;  // Only a slider's range: the value stays, at power-up too
+    n.reg.Set(kDrive, 0.3f);
+    n.m.AddRoute(ModSource::None, kDrive, 1.0f, RouteMode::Abs, 0.5f, 0.9f);
+    n.m.PickAll();
+    for (int i = 0; i < 10; i++) n.m.ControlUpdate((uint32_t) i, nullptr);
+    Near(n.Pos(kDrive), 0.3f, "route from none: leaves the parameter alone");
+}
+
 }  // namespace
 
 int main()
 {
+    Curves();
     TurnedInThePage();
     OneKnobTwoParams();
     SweepEnds();

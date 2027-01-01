@@ -311,15 +311,18 @@ Your own files can live in this repository's folder: choose it as the web app's 
     Loading a whole preset (one that starts its routes over with `unroute all`, as saved ones do) puts any
     parameter it doesn't name back to its default: a setting added since it was saved (`clip.bias`) starts neutral.
   - **Tap tempo**: BPM, a Tap button (or T), and the switch that taps it on the pedal.
-  - **Parameters**, across both columns. The button at the end of each row (⇢ when nothing drives it) opens its
-    route: **None**, **LFO** (which one, and the two ends it swings between), **Envelope** (env1 or env2, the value
-    at rest and at peak), or **Pedal control**: a knob, the expression pedal, a footswitch (flips on each press,
+  - **Parameters**, across both columns. The gear at the end of each row (with what drives it, if anything) opens a
+    popup beside it (Esc, ✕ or a click elsewhere closes it) with three parts. **Controlled by**: **None**, **LFO** (which one, and the two
+    ends it swings between), **Envelope** (env1 or env2, the value at rest and at peak), or **Pedal control**: a knob, the expression pedal, a footswitch (flips on each press,
     while held, long press or double tap: each route on a switch picks its own) or a toggle, between two values (knob down / up, heel / toe, toggle left / right; ⇄
-    swaps them). A route with ends shows as two handles on the parameter's slider, with a dot where it is now.
+    swaps them). **Range**: those two ends; an LFO's or envelope's can each be driven by another control. **Map type**: how
+    the control's travel maps onto the range: **Linear**, **Log** (fast, then slow: halfway is 90 % of the way) or **Exp** (slow,
+    then fast: halfway is 10 %), with the values it gives at 0, 25, 50, 75 and 100 %. Switches have none. With **None** the range and map type are the
+    parameter's own slider's, and whatever you pick later starts with them. A route with ends shows as two handles on the parameter's slider, with a dot where it is now.
     Under **Input envelope**, live as you play whether or not anything is routed: the input level (with each
     envelope's trigger level marked), then each envelope's on/off, a bar that fills as it rises, its stage and
     what it drives (`lpf.Q`). Below, **Detector / Envelope 1 / Envelope 2 settings** fold out, each setting with
-    its own ⇢: an LFO or a pedal control can sweep it (a knob on the trigger level, an LFO on the release). These
+    its own gear: an LFO or a pedal control can sweep it (a knob on the trigger level, an LFO on the release). These
     routes are range routes, kept in presets; the settings' own values stay in the envelope file, edited in the
     Envelope tab. An envelope can't drive envelope settings.
   - Messages and errors pop up in the bottom right corner (and go to the browser's console).
@@ -366,7 +369,7 @@ Your own files can live in this repository's folder: choose it as the web app's 
   - **Settings:** on the right are the shared detector (RMS window, reset after a trigger, floor), each envelope's trigger, re-arm, mode and shape (attack
     to peak, hold sliding to hold end, release) with a preview, and Retrigger: `when-idle` stops an envelope
     interrupting itself.
-  - What the envelopes drive is set in Play, on each parameter (⇢ → Envelope), not here.
+  - What the envelopes drive is set in Play, on each parameter (its gear → Envelope), not here.
   - **Envelope file** (top right): the envelope settings are saved in their own files,
     `software/pedal/app/envelopes/<name>.cpp`, not in presets. The **Envelope** picker in the top bar puts a file's
     settings in place now; **Save** / **Save as…** here write the current ones. Each chain starts with the file it names (the chain editor's **Envelope**

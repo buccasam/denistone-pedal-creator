@@ -33,7 +33,7 @@ void SendWatch()
     ParamRegistry &reg = Engine::Params();
     char line[320], v[16];
     size_t len = (size_t) snprintf(line, sizeof(line), "@src");
-    for (int s = 0; s < (int) ModSource::Count; s++) {
+    for (int s = 0; s < (int) ModSource::None; s++) {
         Fmt(m.SourceValue((ModSource) s), v);
         len += (size_t) snprintf(line + len, sizeof(line) - len, " %s", v);
     }

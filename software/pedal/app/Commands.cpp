@@ -74,6 +74,9 @@ void PrintRoute(size_t index)
 {
     const Route &r = Engine::Matrix().GetRoute(index);
     char dest[56], amount[16];
+    // The curve, when it isn't the plain one: "route 2 knob1 lpf.freq abs 300 3000 exp"
+    const char *sp = r.curve == RouteCurve::Lin ? "" : " ";
+    const char *curve = r.curve == RouteCurve::Lin ? "" : ModMatrix::CurveName(r.curve);
     if (r.dest == kDestTempoTap) {
         strcpy(dest, "tempo.tap");
     } else {
@@ -88,7 +91,7 @@ void PrintRoute(size_t index)
         char lo[16], hi[16];
         FormatValue(EndValue(r, r.lo), lo, sizeof(lo));
         FormatValue(EndValue(r, r.hi), hi, sizeof(hi));
-        Print("route %u %s %s range %s %s\n", (unsigned) index, ModMatrix::SourceName(r.src), dest, lo, hi);
+        Print("route %u %s %s range %s %s%s%s\n", (unsigned) index, ModMatrix::SourceName(r.src), dest, lo, hi, sp, curve);
         return;
     }
     if (r.dest >= 0 && r.mode != RouteMode::Offset && r.amount == 1.0f && (r.lo != 0.0f || r.hi != 1.0f)) {
@@ -97,13 +100,13 @@ void PrintRoute(size_t index)
         char lo[16], hi[16];
         FormatValue(ParamRegistry::FromPos(d, r.lo), lo, sizeof(lo));
         FormatValue(ParamRegistry::FromPos(d, r.hi), hi, sizeof(hi));
-        Print("route %u %s %s %s %s %s\n", (unsigned) index, ModMatrix::SourceName(r.src), dest,
-              ModMatrix::ModeName(r.mode), lo, hi);
+        Print("route %u %s %s %s %s %s%s%s\n", (unsigned) index, ModMatrix::SourceName(r.src), dest,
+              ModMatrix::ModeName(r.mode), lo, hi, sp, curve);
         return;
     }
     FormatValue(r.amount, amount, sizeof(amount));
-    Print("route %u %s %s %s %s\n", (unsigned) index, ModMatrix::SourceName(r.src), dest, amount,
-          ModMatrix::ModeName(r.mode));
+    Print("route %u %s %s %s %s%s%s\n", (unsigned) index, ModMatrix::SourceName(r.src), dest, amount,
+          ModMatrix::ModeName(r.mode), sp, curve);
 }
 
 void List()
@@ -112,6 +115,8 @@ void List()
     Print("chain %s\n", kChainName);
     Print("envelope %s\n", kChainEnvelopeName);  // The envelope file the chain starts with
     Print("lfos %d\nenvelopes %d\n", Engine::LfoCount(), Engine::EnvelopeCount());
+    Print("curves lin log exp\n");  // What a route's last word can be
+    Print("sliders\n");  // Takes "route none <dest> abs ..."
     if (kChainPitch[0]) Print("pitch %s\n", kChainPitch);  // The pitch settings the chain declares
     for (size_t i = 0; i < reg.Count(); i++) {
         const ParamDesc &d = reg.Desc((int) i);
@@ -132,7 +137,7 @@ void List()
 void Sources()
 {
     ModMatrix &m = Engine::Matrix();
-    for (int s = 0; s < (int) ModSource::Count; s++) {
+    for (int s = 0; s < (int) ModSource::None; s++) {
         char v[16];
         FormatValue(m.SourceValue((ModSource) s), v, sizeof(v));
         const char *extra = (s == (int) ModSource::Fs1 || s == (int) ModSource::Fs2) ? (m.Latch((ModSource) s) ? " latch" : " momentary") : "";
@@ -239,8 +244,16 @@ bool PressModeFits(ModSource src, RouteMode m)
     return (m != RouteMode::Long && m != RouteMode::Double) || src == ModSource::Fs1 || src == ModSource::Fs2;
 }
 
+// A curve needs a source's travel to bend: a control setting the value (abs) or a sweep
+bool CurveFits(RouteCurve c, RouteMode m)
+{
+    return c == RouteCurve::Lin || m == RouteMode::Abs || m == RouteMode::Range;
+}
+
 bool AddRoute(char **w, int n)
 {
+    RouteCurve curve = RouteCurve::Lin;  // The last word, when it's one: "route knob1 lpf.freq abs 300 3000 exp"
+    if (n > 3 && ModMatrix::ParseCurve(w[n - 1], &curve)) n--;
     ModSource src;
     if (!ModMatrix::ParseSource(w[1], &src)) return Fail("unknown source '%s'", w[1]);
     if (!Engine::HasSource(src)) {
@@ -264,13 +277,14 @@ bool AddRoute(char **w, int n)
     }
     // "route <src> <dest> range <lo> <hi>": sweep between two values, in the parameter's units
     if (n >= 4 && strcasecmp(w[3], "range") == 0) {
+        if (src == ModSource::None) return Fail("%s only takes mode abs", w[1]);
         if (dest < 0) return Fail("%s can't take a range", w[2]);
         if (n != 6) return Fail("%s", "use: route <src> <dest> range <lo> <hi>");
         const ParamDesc &d = Engine::Params().Desc(dest);
         float lo, hi;
         if (!ParseEnd(d, part, w[4], &lo)) return Fail("bad value '%s'", w[4]);
         if (!ParseEnd(d, part, w[5], &hi)) return Fail("bad value '%s'", w[5]);
-        int index = Engine::Matrix().AddRoute(src, dest, 1.0f, RouteMode::Range, lo, hi, part);
+        int index = Engine::Matrix().AddRoute(src, dest, 1.0f, RouteMode::Range, lo, hi, part, curve);
         if (index == -2) return AlreadySwept(dest, part);
         if (index < 0) return Fail("%s", "route table full");
         PrintRoute((size_t) index);
@@ -283,11 +297,14 @@ bool AddRoute(char **w, int n)
     RouteMode mode;
     if (n == 6 && dest >= 0 && ModMatrix::ParseMode(w[3], &mode) && HasEnds(mode)) {
         if (!PressModeFits(src, mode)) return Fail("%s is for footswitches", w[3]);
+        if (src == ModSource::None && mode != RouteMode::Abs) return Fail("%s only takes mode abs", w[1]);
+        if (!CurveFits(curve, mode)) return Fail("%s takes no curve", w[3]);
         const ParamDesc &d = Engine::Params().Desc(dest);
         float lo, hi;
         if (!ParseParamValue(d, w[4], &lo)) return Fail("bad value '%s'", w[4]);
         if (!ParseParamValue(d, w[5], &hi)) return Fail("bad value '%s'", w[5]);
-        int index = Engine::Matrix().AddRoute(src, dest, 1.0f, mode, ParamRegistry::ToPos(d, lo), ParamRegistry::ToPos(d, hi));
+        int index = Engine::Matrix().AddRoute(src, dest, 1.0f, mode, ParamRegistry::ToPos(d, lo), ParamRegistry::ToPos(d, hi),
+                                               RoutePart::Value, curve);
         if (index < 0) return Fail("%s", "route table full");
         PrintRoute((size_t) index);
         return true;
@@ -296,7 +313,7 @@ bool AddRoute(char **w, int n)
     // [amount] [mode], either one optional: "route fs1 clip.on trigger" works too
     float amount = 1.0f;
     mode = dest == kDestTempoTap ? RouteMode::Trigger
-           : src >= ModSource::LfoA ? RouteMode::Offset
+           : src >= ModSource::LfoA && src != ModSource::None ? RouteMode::Offset
                                    : RouteMode::Abs;
     int next = 3;
     if (next < n && ParseNumber(w[next], &amount)) next++;
@@ -305,7 +322,10 @@ bool AddRoute(char **w, int n)
     if (dest == kDestTempoTap && mode != RouteMode::Trigger) return Fail("%s needs mode trigger", "tempo.tap");
     if (!PressModeFits(src, mode)) return Fail("%s is for footswitches", ModMatrix::ModeName(mode));
 
-    int index = Engine::Matrix().AddRoute(src, dest, amount, mode);
+    if (src == ModSource::None && mode != RouteMode::Abs) return Fail("%s only takes mode abs", w[1]);
+    if (!CurveFits(curve, mode)) return Fail("%s takes no curve", ModMatrix::ModeName(mode));
+
+    int index = Engine::Matrix().AddRoute(src, dest, amount, mode, 0.0f, 1.0f, RoutePart::Value, curve);
     if (index == -2) return AlreadySwept(dest);
     if (index < 0) return Fail("%s", "route table full");
     PrintRoute((size_t) index);
@@ -331,7 +351,7 @@ bool Commands_Run(const char *line, CommandOutput out)
     char buf[96];
     strncpy(buf, line, sizeof(buf) - 1);
     buf[sizeof(buf) - 1] = '\0';
-    char *w[8] = {};  // The longest: "route <n> <src> <dest> range <lo> <hi>", as dump prints it
+    char *w[8] = {};  // The longest: "route <n> <src> <dest> range <lo> <hi> exp", as dump prints it
     int n = 0;
     for (char *t = strtok(buf, " \t\r\n"); t && n < 8; t = strtok(nullptr, " \t\r\n")) {
         w[n++] = t;
@@ -429,6 +449,7 @@ bool Commands_Run(const char *line, CommandOutput out)
         Print("list | get <id> | set <id> <value> | bpm <v> | route <src> <dest> [amount] [abs|offset|trigger]\n"
               "route <src> <dest> abs|trigger|long|double|range <lo> <hi> | range <n> <lo> <hi>\n"
               "route <src> <dest>.lo|.hi|.centre|.width range <lo> <hi>: drives the ends of dest's range\n"
+              "... and lin|log|exp at the end of an abs or range route: how the control's travel maps onto it\n"
               "unroute <n>|all | routes | longpress <s> | doubletap <s> | exprange <heel> <toe>\n"
               "source <src> <v> | sources | dump | status | cpu | watch on|off | startup [triggers|preset]\n");
     } else {

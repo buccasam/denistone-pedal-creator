@@ -6,7 +6,7 @@
 
 import { PedalLink } from './serial.js';
 import { flashStm32 } from './stm32boot.js';
-import { PedalState, SOURCES, splitDest, PRESS_MODES, toPos, fromPos, fmt, display, routeCommand, hasEnds, controlPos, controlFor } from './state.js';
+import { PedalState, SOURCES, splitDest, PRESS_MODES, toPos, fromPos, fmt, display, routeCommand, hasEnds, controlPos, controlFor, shape, takesCurve, NO_SOURCE } from './state.js';
 import { PedalView } from './pedalview.js';
 import { GraphEditor } from './grapheditor.js';
 import { check, generate, parseSetup, parseEnvelope, chainExtras, missingSources, pitchVoices, FOLLOWS_PITCH, TEMPLATES } from './chaingen.js';
@@ -242,6 +242,7 @@ function showScreen(name, { force = false } = {}) {
   if (why) { log(why, 'err'); return; }
   if (name === 'input' && session.mode !== 'samples') name = 'preset';
   screen = name;
+  closeRoutePopup();
   const page = SCREENS[name];
   document.querySelectorAll('.tab-page').forEach((p) => p.classList.toggle('active', p.id === page));
   document.querySelectorAll('.step').forEach((b) => b.classList.toggle('active', b.dataset.screen === name));
@@ -474,6 +475,8 @@ $('con-clear').addEventListener('click', () => { $('con-log').innerHTML = ''; })
 // Runs a command on the pedal (and mirrors it in the model), or on the model alone when offline
 async function send(cmd, { log: show = false } = {}) {
   if (link.connected) {
+    if (!state.sliders && /^route (\d+ )?none /.test(cmd)) return { ok: true };  // Older firmware can't keep it, and nothing sounds different
+    if (!state.curves) cmd = cmd.replace(/^(route .*) (log|exp)$/, '$1');  // Older firmware would refuse the whole route
     const r = await link.command(cmd, { quiet: !show });
     if (r.ok) { state.apply(cmd); soundChanged(); }
     else if (!show) log(`${cmd}: ${r.error}`, 'err');
@@ -963,7 +966,7 @@ function refreshPedal() {
   if (document.activeElement !== $('exp')) $('exp').value = state.sources.exp;
   $('exp-value').textContent = `${Math.round(state.sources.exp * 100)}%`;
   const exp = state.routesFrom('exp').map((r) => shortName(r.dest));
-  $('exp').title = exp.length ? `Expression pedal → ${exp.join(', ')}` : 'Expression pedal: not routed (⇢ on a parameter to route it)';
+  $('exp').title = exp.length ? `Expression pedal → ${exp.join(', ')}` : 'Expression pedal: not routed (the gear on a parameter routes it)';
 }
 
 // With no pedal to report its LEDs: the one that flashes to the tempo
@@ -1096,6 +1099,7 @@ function buildParams() {
   for (const id of rows.keys()) rows.get(id).update();
   showLfos();
   root.parentElement.scrollTop = scroll;
+  refreshRoutePopup();
 }
 
 // A bar that fills to a level (0..1), with a dot at its tip
@@ -1211,7 +1215,7 @@ function envSettingsBox(module, title) {
   const level = rows.get(`${module}.level`) && state.routesTo(`${module}.level`).length === 0;
   if (level) {
     box.append(h('p', { className: 'hint', textContent: 'Trigger level: set here it\'s the instrument\'s, kept in the trigger file. '
-      + 'Put a knob on it (⇢) to play it like a gate\'s threshold: that\'s kept in the preset.' }));
+      + 'Put a knob on it (its gear) to play it like a gate\'s threshold: that\'s kept in the preset.' }));
   }
   return box;
 }
@@ -1291,7 +1295,7 @@ function moduleBox(module, params) {
       + 'the signal before them (Mix: 1 is the effects alone) → Output gain. Off: the guitar passes through as it came, with neither gain' : '' }));
   const cls = moduleClasses.map.get(module);
   if (cls && cls.toLowerCase() !== module.toLowerCase()) head.append(h('span', { className: 'hint module-cls', textContent: cls }));
-  if (on) head.append(routeChip(on, head));
+  if (on) head.append(routeChip(on));
   if (lfo) {
     const meter = h('span', { className: 'lfo-meter', title: 'Where the LFO is now' }, h('span'));
     meter.dataset.lfo = module;
@@ -1299,7 +1303,6 @@ function moduleBox(module, params) {
     head.append(meter, h('span', { className: 'hint', textContent: targets ? '→ ' + targets : 'not routed' }));
   }
   box.append(head);
-  if (on && editingRoute === on.id) box.append(routeEditor(on));
   box.append(h('div', { className: 'module-rows' }, ...params.filter((p) => p !== on).map((p) => paramRow(p))));
   return box;
 }
@@ -1343,9 +1346,24 @@ function showModulated(id, value) {
 
 const freeLfo = () => LFOS.find((l) => !state.routesFrom(l).length);
 
+// A range or map type set by hand goes along when something else takes the parameter over. An LFO's or envelope's is
+// only that when it came from one (carried): the small sweep they start with is no range for a knob or a slider
+const carried = new Set();  // "chain/parameter"
+function ownRange(p) {
+  const r = state.sliderOf(p.id) ?? state.routesTo(p.id).find((x) => hasEnds(x) && !x.src.startsWith('fs')
+    && (x.mode === 'abs' || (x.mode === 'range' && carried.has(`${state.chain}/${p.id}`))));
+  return r && (r.lo !== p.min || r.hi !== p.max || r.curve) ? r : null;
+}
+
 // A sweep of p by src (an LFO: 15 % of its travel either side of where it is; the envelope: from where it is,
 // 30 % of its travel towards the far end)
 function sweepRoute(p, src) {
+  const own = ownRange(p);
+  if (own) {  // The range was set before what sweeps it
+    carried.add(`${state.chain}/${p.id}`);
+    return { ...own, src, mode: 'range' };
+  }
+  carried.delete(`${state.chain}/${p.id}`);
   const pos = toPos(p, p.value);
   let lo, hi;
   if (p.curve === 'step') {
@@ -1363,7 +1381,7 @@ function sweepRoute(p, src) {
   return { src, dest: p.id, amount: 1, mode: 'range', lo, hi };
 }
 
-// ---- What drives a parameter: the chip on its row, and the editor it opens ----
+// ---- What drives a parameter: the gear on its row, and the popup it opens ----
 
 const CONTROLS = [['knob1', 'Knob 1'], ['knob2', 'Knob 2'], ['knob3', 'Knob 3'], ['knob4', 'Knob 4'], ['knob5', 'Knob 5'],
   ['knob6', 'Knob 6'], ['exp', 'Expression'], ['fs1', 'Footswitch 1'], ['fs2', 'Footswitch 2'], ['tog1', 'Toggle 1'], ['tog2', 'Toggle 2']];
@@ -1375,26 +1393,109 @@ const SHORT = { knob1: 'Knob 1', knob2: 'Knob 2', knob3: 'Knob 3', knob4: 'Knob 
   ...Object.fromEntries('ABCDEFGH'.split('').map((c) => [`lfo${c}`, `LFO ${c}`])),
   ...Object.fromEntries([1, 2, 3, 4].map((n) => [`env${n}`, `Env ${n}`])) };
 const routeKind = (src) => (isLfo(src) ? 'lfo' : ENVS.includes(src) ? 'env' : 'ctl');
-let editingRoute = null;  // The parameter whose route editor is open (kept across rebuilds)
+let editingRoute = null;  // The parameter whose route popup is open (kept across rebuilds)
 
-// after: the element the editor opens under
-function routeChip(p, after) {
+// The button at the end of a parameter's row: a gear, with what drives it. It opens the route popup
+const GEAR = '\u2699\uFE0E';  // As text, not the emoji
+function routeChip(p) {
   const mine = state.routesTo(p.id);
-  const r = mine[0];
+  const r = mine[0], own = state.sliderOf(p.id);
   const chip = h('button', {
-    className: 'route-chip' + (r ? ` on ${routeKind(r.src)} ${r.src}` : ''),  // env2: its own colour
-    textContent: r ? SHORT[r.src] + (mine.length > 1 ? ' +' : '') : '⇢',
-    title: r ? `Driven by ${mine.map((x) => x.src).join(', ')}: click to change` : 'Drive it from an LFO, an envelope or a pedal control',
-  });
+    className: 'route-chip' + (own && !r ? ' own' : '') + (r ? ` on ${routeKind(r.src)} ${r.src}` : '') + (editingRoute === p.id ? ' open' : ''),  // env2: its own colour
+    title: r ? `Driven by ${mine.map((x) => x.src).join(', ')}: click to change`
+      : own ? `Slider: ${display(p, own.lo)} to ${display(p, own.hi)}${own.curve ? `, ${own.curve}` : ''}. Click to change, or to choose what controls it`
+      : 'Choose what controls it, its range and its map type',
+  }, h('span', { className: 'gear', textContent: GEAR }), r ? h('span', { className: 'by', textContent: SHORT[r.src] + (mine.length > 1 ? ' +' : '') }) : '');
+  chip.dataset.route = p.id;
+  chip.setAttribute('aria-haspopup', 'dialog');
+  chip.setAttribute('aria-expanded', editingRoute === p.id);
+  if (!r) chip.setAttribute('aria-label', `${shortName(p.id)}: control options`);
   chip.addEventListener('click', (e) => {
     e.preventDefault();  // In a module head: don't fold the box
-    const open = editingRoute === p.id;
-    document.querySelectorAll('.route-edit').forEach((x) => x.remove());
-    editingRoute = open ? null : p.id;
-    if (!open) after.after(routeEditor(p));  // Under the row (or the module's head)
+    if (editingRoute === p.id) closeRoutePopup();
+    else openRoutePopup(p);
   });
   return chip;
 }
+
+// ---- The route popup: floats by the gear it was opened from ----
+
+let popup = null;       // Its element, or null
+let popupAbove = false;  // Which side of the gear it opened on: kept while it's open, so it doesn't jump
+let routesBusy = 0;     // setRoutes is sending: the table is half done
+
+const chipOf = (id) => document.querySelector(`#params .route-chip[data-route="${CSS.escape(id)}"]`);
+
+function openRoutePopup(p) {
+  closeRoutePopup();
+  editingRoute = p.id;
+  popup = h('div', { className: 'route-pop' });
+  popup.setAttribute('role', 'dialog');
+  popup.setAttribute('aria-label', `What controls ${shortName(p.id)}`);
+  document.body.append(popup);
+  fillRoutePopup(p);
+  const chip = chipOf(p.id);
+  chip?.classList.add('open');
+  chip?.setAttribute('aria-expanded', true);
+  const at = chip?.getBoundingClientRect();
+  popupAbove = Boolean(at) && at.bottom + 6 + popup.offsetHeight > innerHeight - 8 && at.top > innerHeight - at.bottom;
+  placeRoutePopup();
+  popup.querySelector('.seg button.on')?.focus({ preventScroll: true });
+}
+
+function closeRoutePopup({ focus = false } = {}) {
+  if (!popup) return;
+  popup.remove();
+  popup = null;
+  const chip = chipOf(editingRoute);
+  editingRoute = null;
+  chip?.classList.remove('open');
+  chip?.setAttribute('aria-expanded', false);
+  if (focus) chip?.focus({ preventScroll: true });
+}
+
+function placeRoutePopup() {
+  const at = popup && chipOf(editingRoute)?.getBoundingClientRect();
+  if (!at?.width) return;  // Its box was folded: it stays where it is
+  const within = (v, size, room) => Math.max(8, Math.min(v, room - size - 8));
+  const w = popup.offsetWidth, tall = popup.offsetHeight;
+  const top = within(popupAbove ? at.top - 6 - tall : at.bottom + 6, tall, innerHeight);
+  // Too tall to fit under or over the gear: beside it, so it doesn't cover what it's about
+  const covers = top < at.bottom && top + tall > at.top;
+  const left = !covers ? at.right - w : at.left - 8 - w >= 8 ? at.left - 8 - w : at.right + 8;
+  popup.style.left = `${within(left, w, innerWidth)}px`;
+  popup.style.top = `${top}px`;
+}
+
+// The routes or the parameters changed: show them as they are now
+function refreshRoutePopup() {
+  if (!popup || routesBusy) return;
+  const p = state.byId.get(editingRoute);
+  if (!p) { closeRoutePopup(); return; }
+  fillRoutePopup(p);
+  placeRoutePopup();
+}
+
+function fillRoutePopup(p) {
+  const key = popup.contains(document.activeElement) ? document.activeElement.dataset.key : popup.dataset.focus;
+  const scroll = popup.scrollTop;
+  popup.replaceChildren(...routeEditor(p));
+  popup.scrollTop = scroll;
+  popup.inert = false;
+  delete popup.dataset.focus;
+  if (key) popup.querySelector(`[data-key="${key}"]`)?.focus({ preventScroll: true });  // The keyboard stays where it was
+}
+
+document.addEventListener('pointerdown', (e) => {
+  if (popup && !popup.contains(e.target) && !e.target.closest?.('.route-chip')) closeRoutePopup();
+}, true);
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !popup) return;
+  e.stopPropagation();
+  closeRoutePopup({ focus: true });
+}, true);
+document.addEventListener('scroll', (e) => { if (popup && !popup.contains(e.target)) placeRoutePopup(); }, true);
+addEventListener('resize', placeRoutePopup);
 
 // Replaces every route to p with route (or with none)
 function setRouteOf(p, route) {
@@ -1404,17 +1505,31 @@ function setRouteOf(p, route) {
   setRoutes(route ? [...others, route] : others);
 }
 
+// The range and curve of p's own slider, with nothing driving it: as set, or all of its travel
+const sliderRoute = (p) => state.sliderOf(p.id) ?? { src: NO_SOURCE, dest: p.id, amount: 1, mode: 'abs', lo: p.min, hi: p.max };
+// Keeps them (or, when they're all of its travel again, drops them: no use taking up a route)
+function setSlider(p, r) {
+  const plain = r.lo === p.min && r.hi === p.max && !r.curve;
+  setRouteOf(p, plain ? null : { ...r, src: NO_SOURCE });
+}
+// Nothing drives it any more: its slider keeps the range and map type
+function unroute(p) {
+  const own = ownRange(p);
+  if (own) setSlider(p, { ...own, mode: 'abs' });
+  else setRouteOf(p, null);
+}
+
 function controlRoute(p, src, mode) {
   if (LED_SHOWS.some(([s]) => s === src)) return { src, dest: p.id, amount: 1, mode: 'range', lo: p.min, hi: p.max };
   if (isEnvSetting(p)) {
     // A sweep between two ends, so the envelope file's value isn't overwritten by the control
-    const old = state.routesTo(p.id).find((r) => r.lo !== undefined && routeKind(r.src) === 'ctl');
+    const old = state.routesTo(p.id).find((r) => r.lo !== undefined && routeKind(r.src) === 'ctl') ?? state.sliderOf(p.id);
     // A trigger level across all its range would spend most of a knob's turn where nothing plays
     const [lo, hi] = isTriggerId(p.id) && p.key === 'level' ? [-70, -20] : [p.min, p.max];
-    return { src, dest: p.id, amount: 1, mode: 'range', lo: old?.lo ?? lo, hi: old?.hi ?? hi };
+    return { src, dest: p.id, amount: 1, mode: 'range', lo: old?.lo ?? lo, hi: old?.hi ?? hi, curve: src.startsWith('fs') ? undefined : old?.curve };
   }
-  const old = state.routesTo(p.id).find((r) => r.lo !== undefined && r.mode !== 'range');
-  return { src, dest: p.id, amount: 1, mode, lo: old?.lo ?? p.min, hi: old?.hi ?? p.max };
+  const old = state.routesTo(p.id).find((r) => r.lo !== undefined && r.mode !== 'range') ?? ownRange(p);
+  return { src, dest: p.id, amount: 1, mode, lo: old?.lo ?? p.min, hi: old?.hi ?? p.max, curve: src.startsWith('fs') ? undefined : old?.curve };
 }
 
 function defaultRoute(p, kind) {
@@ -1426,28 +1541,98 @@ function defaultRoute(p, kind) {
   return controlRoute(p, CONTROLS.map(([s]) => s).find((s) => s.startsWith('knob') && !used.has(s)) ?? 'knob1', 'abs');
 }
 
+// The popup's contents, top to bottom: what controls the value, its range, and how the one maps onto the other
 function routeEditor(p) {
-  const mine = state.routes.map((r, i) => [r, i]).filter(([r]) => r.dest === p.id);
+  const mine = state.routes.map((r, i) => [r, i]).filter(([r]) => r.dest === p.id && r.src !== NO_SOURCE);
   const [r, i] = mine[0] ?? [null, -1];
   const kind = r ? routeKind(r.src) : 'none';
-  const box = h('div', { className: 'route-edit' });
   const seg = h('div', { className: 'seg' });
-  for (const [k, label] of [['none', 'None'], ['lfo', 'LFO'], ['env', 'Envelope'], ['ctl', 'Pedal control']]) {
+  for (const [k, label] of [['none', 'None'], ['ctl', 'Pedal control'], ['lfo', 'LFO'], ['env', 'Envelope']]) {
     const b = h('button', { textContent: label, className: k === kind ? 'on' : '' });
+    b.dataset.key = 'kind-' + k;
+    b.setAttribute('aria-pressed', k === kind);
     b.disabled = (k === 'env' && (!hasEnvelopes() || isEnvSetting(p)))  // An envelope doesn't drive its own settings
       || (k === 'lfo' && (!hasLfos() || isLed(p)));
-    b.addEventListener('click', () => { if (k !== kind) setRouteOf(p, k === 'none' ? null : defaultRoute(p, k)); });
+    b.addEventListener('click', () => { if (k === kind) return; if (k === 'none') unroute(p); else setRouteOf(p, defaultRoute(p, k)); });
     seg.append(b);
   }
-  const close = h('button', { textContent: '✕', title: 'Close' });
-  close.addEventListener('click', () => { editingRoute = null; box.remove(); });
-  box.append(h('div', { className: 'line' }, seg, h('span', { style: 'flex:1' }), close));
-  if (r) box.append(...routeDetails(p, r, i));
+  const close = h('button', { className: 'close', textContent: '✕', title: 'Close (Esc)' });
+  close.addEventListener('click', () => closeRoutePopup({ focus: true }));
+  const section = (title, ...content) => h('section', {}, h('h4', { textContent: title }), ...content);
+  const out = [h('header', {}, h('b', { textContent: p.name }), h('span', { className: 'hint', textContent: p.module }), close)];
+  if (!r) {
+    const hint = (text) => h('p', { className: 'hint', textContent: text });
+    out.push(section('Controlled by', seg));
+    if (p.curve === 'step' && p.max - p.min <= 1) {
+      out[1].append(hint('It\'s only on or off: there\'s no range to set.'));
+      return out;
+    }
+    if (link.connected && !state.sliders) {
+      out[1].append(hint('A range and map type with no control need newer firmware on the pedal: Build + flash the chain.'));
+      return out;
+    }
+    const own = { ...sliderRoute(p) };
+    out.push(section('Range', ...routeDetails(p, own, -1).range), section('Map type', ...mapType(p, own)));
+    return out;
+  }
+  const { source, range } = routeDetails(p, r, i);
+  out.push(section('Controlled by', seg, ...source));
   if (mine.length > 1) {
-    box.append(h('p', { className: 'hint', textContent: `Also driven by: ${mine.slice(1).map(([x]) => `${x.src} (${x.mode})`).join(', ')}. `
+    out[1].append(h('p', { className: 'hint', textContent: `Also driven by: ${mine.slice(1).map(([x]) => `${x.src} (${x.mode})`).join(', ')}. `
       + 'Picking above replaces them all.' }));
   }
-  return box;
+  if (range.length) out.push(section('Range', ...range));
+  if (hasMapType(p, r)) out.push(section('Map type', ...mapType(p, r)));
+  return out;
+}
+
+// ---- Map type: how the control's travel maps onto the range ----
+
+const MAP_TYPES = [['lin', 'Linear', 'even'], ['log', 'Log', 'fast, then slow'], ['exp', 'Exp', 'slow, then fast']];
+// Not for a switch (its two ends are all there is), nor for a parameter that's only on or off
+const hasMapType = (p, r) => takesCurve(r.mode) && hasEnds(r) && !/^(fs\d|beat|engaged)$/.test(r.src) && !(p.curve === 'step' && p.max - p.min <= 1);
+
+function curvePicture(curve) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 48 30');
+  const path = document.createElementNS(NS, 'path');
+  const at = (u) => `${(3 + 42 * u).toFixed(1)} ${(27 - 24 * shape(curve, u)).toFixed(1)}`;
+  path.setAttribute('d', 'M' + Array.from({ length: 25 }, (_, k) => at(k / 24)).join('L'));
+  svg.append(path);
+  return svg;
+}
+
+function mapType(p, r) {
+  const now = r.curve ?? 'lin';
+  const old = link.connected && !state.curves;  // The pedal's firmware is from before curves
+  const tiles = h('div', { className: 'map-types' });
+  for (const [curve, name, about] of MAP_TYPES) {
+    const b = h('button', { className: curve === now ? 'on' : '', disabled: old && curve !== 'lin' }, curvePicture(curve),
+      h('span', { className: 'name', textContent: name }), h('span', { className: 'about', textContent: about }));
+    b.dataset.key = 'map-' + curve;
+    b.setAttribute('aria-pressed', curve === now);
+    b.addEventListener('click', () => {
+      if (curve === now) return;
+      if (r.src === NO_SOURCE) setSlider(p, { ...r, curve: curve === 'lin' ? undefined : curve });
+      else setRoutes(state.routes.map((x) => (x === r ? { ...r, curve: curve === 'lin' ? undefined : curve } : x)));
+    });
+    tiles.append(b);
+  }
+  // What it gives along the control's travel
+  const stops = [0, 0.25, 0.5, 0.75, 1].map((u) => [u, h('b')]);
+  const show = () => {
+    const [a, b] = r.mode === 'range' ? state.endsNow(r) : [toPos(p, r.lo), toPos(p, r.hi)];
+    for (const [u, el] of stops) el.textContent = display(p, fromPos(p, a + (b - a) * shape(r.curve, u)));
+  };
+  show();
+  addRow(p.id, show);
+  if (Object.keys(state.partsOf(p.id)).length) liveEnds.add(show);
+  const out = [tiles, h('div', { className: 'map-stops', title: `${p.name} along the travel of ${SHORT[r.src] ?? 'its slider'}` },
+    ...stops.map(([u, el]) => h('span', {}, h('small', { textContent: `${u * 100}%` }), el)))];
+  if (old) out.push(h('p', { className: 'hint', textContent: 'Log and Exp need newer firmware on the pedal: Build + flash the chain.' }));
+  else if (p.curve === 'log') out.push(h('p', { className: 'hint', textContent: `${p.name} already moves in equal ratios on Linear${p.unit === 'Hz' ? ' (even in octaves)' : ''}. Log and Exp bend it further.` }));
+  return out;
 }
 
 // ---- A sweep's two ends, each fixed or driven: as a minimum and maximum, or as a centre and a width ----
@@ -1520,7 +1705,7 @@ function sweepEnds(p, r, i, restName, peakName) {
     sel.addEventListener('change', () => {
       if (!sel.value) { setPart(p, part, null); return; }
       const near = (d) => fromPos(p, Math.min(1, Math.max(0, pos + d)));
-      setPart(p, part, { src: sel.value, lo: by?.lo ?? (wide ? 0 : near(-0.2)), hi: by?.hi ?? (wide ? Math.min(1, Math.max(0.2, 2 * pos)) : near(0.2)) });
+      setPart(p, part, { src: sel.value, curve: by?.curve, lo: by?.lo ?? (wide ? 0 : near(-0.2)), hi: by?.hi ?? (wide ? Math.min(1, Math.max(0.2, 2 * pos)) : near(0.2)) });
     });
     const line = h('div', { className: 'line sweep-end' }, h('span', { className: 'end-name', textContent: name }), sel);
     if (by) {
@@ -1529,7 +1714,7 @@ function sweepEnds(p, r, i, restName, peakName) {
       line.append('from', wide ? percent(by.lo, end('lo')) : endInput(p, by.lo, end('lo')),
         'to', wide ? percent(by.hi, end('hi')) : endInput(p, by.hi, end('hi')));
     } else {
-      line.append(wide ? percent(pos, change) : endInput(p, fromPos(p, pos), change));
+      line.append(wide ? percent(pos, change) : endInput(p, fromPos(p, pos), change, view === 'mm' ? () => r[part] : null));
     }
     line.append(h('span', { className: 'hint', textContent: !wide ? p.unit
       : by ? `% (${widthText(p, by.lo)} to ${widthText(p, by.hi)})` : `% (${widthText(p, pos)})` }));
@@ -1538,8 +1723,8 @@ function sweepEnds(p, r, i, restName, peakName) {
   return out;
 }
 
-// An end of a route, in the parameter's units: a list for a parameter with labels
-function endInput(p, value, onChange) {
+// An end of a route, in the parameter's units: a list for a parameter with labels. now: reads it while a handle is dragged
+function endInput(p, value, onChange, now = null) {
   let el;
   if (p.labels) {
     el = h('select');
@@ -1553,20 +1738,33 @@ function endInput(p, value, onChange) {
       if (v === null) el.value = fmt(value);
       else onChange(v);
     });
+    if (now) addRow(p.id, () => { if (document.activeElement !== el) el.value = fmt(now()); });
   }
   return el;
 }
 
+// The popup's first two sections: {source: what controls it, range: the ends}
 function routeDetails(p, r, i) {
-  const out = [];
+  const source = [], range = [];
   const kind = routeKind(r.src);
-  const setEnd = (which, v) => { r[which] = v; setRange(i); state.changed('routes'); };
+  const changed = () => { if (r.src === NO_SOURCE) setSlider(p, r); else { setRange(i); state.changed('routes'); } };
+  const setEnd = (which, v) => { r[which] = v; changed(); };
+  // The same two handles as on the parameter's row
+  const slider = () => {
+    if (p.labels || !hasEnds(r)) return [];
+    const { control, update } = rangeRow(p, i, h('input'), r);
+    update();
+    addRow(p.id, update);
+    return [control];
+  };
   const swap = h('button', { textContent: '⇄', title: 'Swap the ends' });
-  swap.addEventListener('click', () => { [r.lo, r.hi] = [r.hi, r.lo]; setRange(i); state.changed('routes'); });
-  const ends = (a, b) => h('div', { className: 'line' }, a, endInput(p, r.lo, (v) => setEnd('lo', v)), b,
-    endInput(p, r.hi, (v) => setEnd('hi', v)), p.unit ? h('span', { className: 'hint', textContent: p.unit }) : '', swap);
-  const pick = (options, value, onChange) => {
+  swap.dataset.key = 'swap';
+  swap.addEventListener('click', () => { [r.lo, r.hi] = [r.hi, r.lo]; changed(); });
+  const ends = (a, b) => h('div', { className: 'line' }, a, endInput(p, r.lo, (v) => setEnd('lo', v), () => r.lo), b,
+    endInput(p, r.hi, (v) => setEnd('hi', v), () => r.hi), p.unit ? h('span', { className: 'hint', textContent: p.unit }) : '', swap);
+  const pick = (key, options, value, onChange) => {
     const sel = h('select');
+    sel.dataset.key = key;
     for (const [v, t] of options) sel.append(h('option', { value: v, textContent: t }));
     sel.value = value;
     sel.addEventListener('change', () => onChange(sel.value));
@@ -1576,45 +1774,47 @@ function routeDetails(p, r, i) {
     const other = state.routesFrom(src).filter((x) => x.dest !== p.id).map((x) => shortName(x.dest));
     return other.length ? h('span', { className: 'hint', textContent: `also drives ${other.join(', ')}` }) : '';
   };
-  if (kind === 'lfo') {
+  const hint = (text) => h('p', { className: 'hint', textContent: text });
+  if (r.src === NO_SOURCE) {
+    range.push(...slider(), ends('From', 'to'), hint(p.labels ? 'Used once you pick what controls it.'
+      : 'The ends of its slider here. What you pick above starts with this range and map type.'));
+  } else if (kind === 'lfo') {
     const lfos = LFOS.filter((l) => l !== p.module);
-    out.push(h('div', { className: 'line' }, 'Swept by',
-      pick(lfos.map((l) => [l, SHORT[l] + (state.routesFrom(l).some((x) => x.dest !== p.id) ? ' (in use)' : '')]), r.src,
-        (src) => setRouteOf(p, { ...r, src })), also(r.src)));
-    out.push(...(p.curve === 'step' ? [ends('From', 'to')] : sweepEnds(p, r, i, 'From', 'To')));
-    out.push(h('p', { className: 'hint', textContent: `The LFO swings between the two ends (the handles on the slider). Its speed and shape: ${r.src} under LFOs.` }));
+    source.push(h('div', { className: 'line' },
+      pick('src', lfos.map((l) => [l, SHORT[l] + (state.routesFrom(l).some((x) => x.dest !== p.id) ? ' (in use)' : '')]), r.src,
+        (src) => setRouteOf(p, { ...r, src })), also(r.src)),
+      hint(`Its speed and shape: ${r.src} under LFOs.`));
+    range.push(...slider(), ...(p.curve === 'step' ? [ends('From', 'to')] : sweepEnds(p, r, i, 'From', 'To')));
   } else if (kind === 'env') {
-    out.push(h('div', { className: 'line' }, 'Swept by',
-      pick(ENVS.map((e, k) => [e, `Envelope ${k + 1}`]), r.src, (src) => setRouteOf(p, { ...r, src })), also(r.src)));
-    out.push(...(p.curve === 'step' ? [ends('At rest', 'at peak')] : sweepEnds(p, r, i, 'At rest', 'At peak')));
-    out.push(h('p', { className: 'hint', textContent: p.curve === 'step'
-      ? 'A switch flips when the envelope passes halfway.' : 'Drag the handles on the slider, or type the ends. Either can follow a knob or an LFO instead of staying fixed.' }));
+    source.push(h('div', { className: 'line' },
+      pick('src', ENVS.map((e, k) => [e, `Envelope ${k + 1}`]), r.src, (src) => setRouteOf(p, { ...r, src })), also(r.src)));
+    range.push(...slider(), ...(p.curve === 'step' ? [ends('At rest', 'at peak'), hint('A switch flips when the envelope passes halfway.')]
+      : sweepEnds(p, r, i, 'At rest', 'At peak')));
   } else if (['abs', 'trigger', 'long', 'double'].includes(r.mode) || kind === 'ctl') {
     const fs = r.src.startsWith('fs') && r.mode !== 'range';  // A range from a footswitch: held = the second end
-    const line = h('div', { className: 'line' }, 'Control',
-      pick(isLed(p) ? [...LED_SHOWS, ...CONTROLS] : CONTROLS, r.src, (src) => setRouteOf(p, controlRoute(p, src, src.startsWith('fs') ? (fs ? r.mode : 'trigger') : 'abs'))));
+    const line = h('div', { className: 'line' },
+      pick('src', isLed(p) ? [...LED_SHOWS, ...CONTROLS] : CONTROLS, r.src, (src) => setRouteOf(p, controlRoute(p, src, src.startsWith('fs') ? (fs ? r.mode : 'trigger') : 'abs'))));
     if (fs) {
-      line.append(pick(PRESS_MODES, r.mode, (mode) => setRouteOf(p, controlRoute(p, r.src, mode))));
+      line.append(pick('press', PRESS_MODES, r.mode, (mode) => setRouteOf(p, controlRoute(p, r.src, mode))));
     }
     line.append(also(r.src));
-    out.push(line);
-    const [a, b, hint] = r.src === 'engaged' ? ['Off', 'on', 'Lit while the effects are on (All effects).']
+    source.push(line);
+    const [a, b, about] = r.src === 'engaged' ? ['Off', 'on', 'Lit while the effects are on (All effects).']
       : r.src === 'beat' ? ['Between', 'on the beat', 'Flashes to the tempo.']
       : r.src.startsWith('knob') ? ['Turned down', 'up', 'Soft takeover: after a preset or a change here, the knob takes over once it passes the value. One knob can drive several parameters: ⇄ makes this one go the other way.']
       : r.src === 'exp' ? ['Heel', 'toe', 'Calibrate heel and toe under the pedal.']
-        : r.src.startsWith('tog') ? ['Left', 'right', 'The middle position gives halfway.']
+        : r.src.startsWith('tog') ? ['Left', 'right', r.curve ? 'The middle position gives the 50% value below.' : 'The middle position gives halfway.']
           : r.mode === 'trigger' ? ['Between', 'and', 'Each press flips between the two.']
             : r.mode === 'long' ? ['Between', 'and', `Holding the switch for ${fmt(state.longpress)} s flips between the two (the time is under the pedal).`]
               : r.mode === 'double' ? ['Between', 'and', `Two presses within ${fmt(state.doubletap)} s flip between the two (the time is under the pedal).`]
                 : ['Up', 'down', 'The first while the switch is up, the second while it\'s held down.'];
-    out.push(ends(a, b));
-    out.push(h('p', { className: 'hint', textContent: r.mode === 'range' && !isLed(p)
+    range.push(...slider(), ends(a, b), hint(r.mode === 'range' && !isLed(p)
       ? 'An envelope setting: the control sweeps it between the two ends at once, and the envelope file keeps its own value (used again when this route goes).'
-      : hint }));
+      : about));
   } else {
-    out.push(h('p', { className: 'hint', textContent: `${r.src} → ${r.dest}: ${r.mode} ${fmt(r.amount)} (made elsewhere). Pick above to replace it.` }));
+    source.push(hint(`${r.src} → ${r.dest}: ${r.mode} ${fmt(r.amount)} (made elsewhere). Pick above to replace it.`));
   }
-  return out;
+  return { source, range };
 }
 
 // Modules with a rate and a tempo sync beside it: the LFOs, Tremolo
@@ -1674,7 +1874,8 @@ function paramRow(p, { routable = true } = {}) {
   });
   value.addEventListener('focus', () => value.select());
 
-  const ri = state.routes.findIndex((r) => r.dest === p.id);
+  const ri = state.routes.findIndex((r) => r.dest === p.id && r.src !== NO_SOURCE);
+  const own = routable && ri < 0 ? sliderRoute(p) : { lo: p.min, hi: p.max };  // Its own slider's ends and curve
   if (ri >= 0 && hasEnds(state.routes[ri]) && !p.labels) {
     ({ control, update } = rangeRow(p, ri, value));
   } else if (p.labels) {
@@ -1685,14 +1886,14 @@ function paramRow(p, { routable = true } = {}) {
   } else {
     control = h('input', { type: 'range', min: 0, max: 1000, step: 1 });
     const slider = control;
-    control.addEventListener('input', (e) => set(fromPos(p, e.target.value / 1000)));
+    control.addEventListener('input', (e) => set(fromPos(p, controlPos(p, own, e.target.value / 1000))));
     control.addEventListener('dblclick', () => set(p.def));
-    control.title = `${p.id}: ${fmt(p.min)}..${fmt(p.max)} ${p.unit}, default ${fmt(p.def)} (double-click)`;
+    control.title = `${p.id}: ${fmt(own.lo)}..${fmt(own.hi)} ${p.unit}, default ${fmt(p.def)} (double-click)`;
     update = () => {
       // A synced LFO's (or tremolo's) rate shows the speed the tempo gives it
       const synced = p.key === 'rate' && hasSync(p.module) ? syncedHz(p.module) : null;
       const v = synced === null ? p.value : Math.min(p.max, Math.max(p.min, synced));
-      slider.value = Math.round(toPos(p, v) * 1000);
+      slider.value = Math.round(controlFor(p, own, toPos(p, v)) * 1000);
       if (document.activeElement !== value) value.value = display(p, v);
     };
     const dot = h('span', { className: 'mod-dot' });
@@ -1702,8 +1903,7 @@ function paramRow(p, { routable = true } = {}) {
   const fixed = !routable;
   const row = h('div', { className: 'param' }, name, control, value);
   const wrap = h('div', { className: 'param-wrap' }, row);
-  row.append(fixed ? h('span') : routeChip(p, row));
-  if (!fixed && editingRoute === p.id) wrap.append(routeEditor(p));
+  row.append(fixed ? h('span') : routeChip(p));
   addRow(p.id, update);
   onlyWhen(p, wrap);
   return wrap;
@@ -1747,8 +1947,7 @@ function onlyWhen(p, wrap) {
 // A parameter with a route that has ends: two handles. A sweep (range) starts at one (the LFO at -1, the envelope
 // at rest) and ends at the other, and the parameter's own value doesn't count while it's swept. A pedal control
 // sets it between them; the dot is where it is now.
-function rangeRow(p, i, value) {
-  const r = state.routes[i];
+function rangeRow(p, i, value, r = state.routes[i]) {
   const sweep = r.mode === 'range';
   const bipolar = isLfo(r.src);
   const lo = h('span', { className: 'h lo', title: sweep ? `${r.src} at ${bipolar ? '-1' : '0'}` : 'From' });
@@ -1800,7 +1999,8 @@ function rangeRow(p, i, value) {
     if (!which) return;
     r[which] = fromPos(p, posAt(e));
     update();
-    setRange(i);
+    rows.get(p.id)?.update();  // Its row and the popup both show it
+    if (r.src !== NO_SOURCE) setRange(i);
   };
   el.addEventListener('pointerdown', (e) => {
     const x = posAt(e);
@@ -1818,7 +2018,8 @@ function rangeRow(p, i, value) {
     lo.classList.remove('drag');
     hi.classList.remove('drag');
     which = null;
-    state.changed('routes');  // The editors show the new ends
+    if (r.src === NO_SOURCE) setSlider(p, r);
+    else state.changed('routes');  // The editors show the new ends
   };
   el.addEventListener('pointerup', end);
   el.addEventListener('pointercancel', end);
@@ -1840,7 +2041,7 @@ function envOn(env) {
   if (!r) return p.value >= 0.5;
   let s = state.sources[r.src] ?? 0;
   if (isLfo(r.src)) s = (s + 1) / 2;
-  return r.lo + (r.hi - r.lo) * s >= 0.5;
+  return r.lo + (r.hi - r.lo) * shape(r.curve, s) >= 0.5;
 }
 // A stepped setting's label now
 const envLabel = (env, key) => {
@@ -2216,11 +2417,18 @@ async function setRoutes(routes) {
     swept.set(r.dest, r);
   }
   if (routes.length > 32) { log('the route table is full (32)', 'err'); state.changed('routes'); return; }
-  await send('unroute all');
-  for (const r of routes) {
-    const res = await send(routeCommand(r, state.target(r.dest)));
-    if (!res.ok && !link.connected) log(`${routeCommand(r, state.byId.get(r.dest))}: ${res.error}`, 'err');  // send() said it for the pedal
+  routesBusy++;
+  if (popup) {  // It waits, as it was, until the whole table is there
+    if (popup.contains(document.activeElement)) popup.dataset.focus = document.activeElement.dataset.key ?? '';
+    popup.inert = true;
   }
+  try {
+    await send('unroute all');
+    for (const r of routes) {
+      const res = await send(routeCommand(r, state.target(r.dest)));
+      if (!res.ok && !link.connected) log(`${routeCommand(r, state.byId.get(r.dest))}: ${res.error}`, 'err');  // send() said it for the pedal
+    }
+  } finally { routesBusy--; }
   state.changed('routes');
 }
 

@@ -184,6 +184,13 @@ Each parameter has a **base value** (set by the web app, a preset, or `set`). Id
     long press (the press still flips the first).
   - `range <n> <lo> <hi>` moves the ends of any route that has them (`range`, `abs`, `trigger`, `long`, `double`). `dump` prints a
     route with ends in that form, and one across the whole range in the short form (`route 2 knob1 lpf.freq 1 abs`).
+- **Curves:** `lin`, `log` or `exp` as the last word of an `abs` or `range` route bends how the source's travel maps onto
+  the way between its ends (`route knob1 delay.time abs 20 2000 exp`; nothing is `lin`). `exp` is (81^u - 1) / 80: slow at
+  first, halfway is 10 % of the way, like an audio-taper pot. `log` is its mirror image: halfway is 90 %. It's read from a
+  33-point table worked out by the compiler (132 bytes of flash, within 0.25 %), so the audio side only does one
+  interpolation per route. It applies on top of the parameter's own curve: a frequency is already even in octaves with `lin`.
+  `route none lpf.freq abs 300 3000 exp` drives nothing: it keeps the range and curve of the parameter's slider in the web
+  app, in the preset and on the pedal (it takes one of the routes). `list` has `curves` and `sliders` lines; the web app leaves these out for firmware without them.
 - **Destinations** are any parameter, `tempo.tap`, or a part of the range that sweeps a parameter: `lpf.freq.lo` and
   `lpf.freq.hi` (its ends), or `lpf.freq.centre` and `lpf.freq.width` (the same ends as a middle and how far apart they are,
   0..1 of the parameter's travel). So with `route env1 lpf.freq range 300 3000`, `route knob5 lpf.freq.centre range 200 4000`

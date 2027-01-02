@@ -431,6 +431,14 @@ class ChainCache(Hosted):
         self.assertEqual(serve.cache_chain(ws, 'mine', g), {'ok': True, 'changed': True})
         self.assertTrue(ws.chain_file('mine').startswith(ws.root))
         self.assertEqual(serve.cache_chain(ws, 'mine', g)['changed'], False)  # Same chain: left alone for make
+        objects = [os.path.join(ws.root, 'build', *p, 'mine.cpp.o') for p in (('render', 'obj', 'chain'), ('fw', 'chain'))]
+        for o in objects:
+            os.makedirs(os.path.dirname(o), exist_ok=True)
+            open(o, 'w').close()
+        serve.cache_chain(ws, 'mine', g)
+        self.assertTrue(all(map(os.path.exists, objects)))
+        serve.cache_chain(ws, 'mine', graph(('fl', 'Flinch'), setup=['set fl.duty 40']))  # Changed: built again
+        self.assertFalse(any(map(os.path.exists, objects)))
         self.assertNotIn('mine', self.ws('b' * 40).chain_names())
         with self.assertRaises(ValueError):
             serve.cache_chain(ws, 'flinch', g)  # A built-in chain's name
@@ -450,6 +458,27 @@ class ChainCache(Hosted):
             self.assertNotIn('mine', serve.LOCAL.chain_names())
         finally:
             serve.CACHE, serve._user_ws = saved_cache, saved_user
+
+
+@unittest.skipUnless(shutil.which('g++') and shutil.which('make'), 'needs make and g++')
+class PcBuilds(unittest.TestCase):
+    """What make would run for the builds that play on this PC (make -n: nothing is built)"""
+
+    def commands(self, folder, **args):
+        r = serve.run(['make', '-n', '-C', folder] + ['%s=%s' % a for a in args.items()])
+        self.assertTrue(r['ok'], r['err'])
+        return r['out']
+
+    def test_virtual_pedal_takes_a_chain_from_a_full_path(self):
+        with tempfile.TemporaryDirectory() as d:  # As the page's own chains: C:/... on Windows
+            shutil.copy(os.path.join(serve.CHAINS, 'flinch.cpp'), os.path.join(d, 'zz_mine.cpp'))
+            out = self.commands(serve.VPEDAL_DIR, CHAIN='zz_mine', CHAIN_DIR=serve.make_path(d))
+        self.assertIn('-o build/obj/chain/zz_mine.cpp.o', out)
+        self.assertIn('vpedal-zz_mine', out)
+
+    def test_no_firmware(self):
+        for folder in (serve.VPEDAL_DIR, serve.RENDER_DIR):
+            self.assertNotIn('arm-none-eabi', self.commands(folder, CHAIN='flinch'))
 
 
 @unittest.skipUnless(shutil.which('g++'), 'needs g++')

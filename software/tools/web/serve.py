@@ -89,6 +89,8 @@ sample_dirs = []  # Shared sample folders (--samples): every workspace can rende
 RECORDINGS = os.path.join(REPO, 'samples', 'recordings')  # The virtual pedal's recordings (Pitch tab, Live): git-ignored
 make_lock = threading.Lock()  # One firmware build or flash at a time: they share the objects in its build folder
 render_lock = threading.Lock()  # The same for the render tool's
+vpedal_make_lock = threading.Lock()  # And the virtual pedal's: neither waits for a firmware build
+PC_MAKE = ['make', '-s', '-j8', 'LINK_FLAGS=-s']  # Builds of what runs on this PC: the render tool, the virtual pedal
 
 HOSTED = False  # --hosted: a website for many people, a workspace each
 MAX_UPLOAD = 500 * 1024 * 1024  # Sample import, per file (--hosted: --max-upload-mb)
@@ -205,7 +207,7 @@ class Workspace:
         if self.built.get(chain) == stamp and os.path.exists(exe):
             return exe  # Nothing changed since: make would only find that out, in a second on Windows
         with render_lock:
-            r = run(['make', '-s', '-C', RENDER_DIR, 'CHAIN=' + chain] + self.make_args('render', chain), timeout=900)
+            r = run(PC_MAKE + ['-C', RENDER_DIR, 'CHAIN=' + chain] + self.make_args('render', chain), timeout=900)
         if not r['ok']:
             raise ValueError('render tool build failed:\n' + (r['out'] + r['err'])[-2000:])
         self.built[chain] = stamp
@@ -342,7 +344,29 @@ def cache_chain(ws, name, graph, source=''):
         if old != text:  # Unchanged: left alone, so make doesn't rebuild it
             with open(path, 'w', encoding='utf-8', newline='\n') as f:
                 f.write(text)
+            forget_chain_objects(target, name)
     return {'ok': True, 'changed': old != text}
+
+
+def forget_chain_objects(ws, name):
+    """A chain changed: its compiled file goes and what was linked from it is dated long ago, so every build makes
+    them again. Windows' make compares times in whole seconds, and a chain saved in the same second as its last
+    build would look built already"""
+    build = os.path.join(ws.root, 'build')
+    made = [(os.path.join(build, 'render', 'obj', 'chain'), os.path.join(build, 'render', 'render-' + name + EXE)),
+            (os.path.join(build, 'fw', 'chain'), os.path.join(build, 'fw', 'pedal.elf'))]
+    if not HOSTED:
+        out = os.path.join(VPEDAL_DIR, 'build')
+        made.append((os.path.join(out, 'obj', 'chain'), os.path.join(out, 'vpedal-' + name + EXE)))
+    for objects, program in made:
+        try:
+            os.remove(os.path.join(objects, name + '.cpp.o'))
+        except OSError:  # Not built yet
+            pass
+        try:
+            os.utime(program, (0, 0))  # Not removed: it may be running
+        except OSError:
+            pass
 
 
 # ---- Chain files from a graph, on the server (hosted) ----
@@ -1115,8 +1139,8 @@ def vpedal_build(chain):
     extra = []
     if chain_ws(LOCAL, chain) is not LOCAL:
         extra = ['CHAIN_DIR=' + make_path(os.path.abspath(user_ws().chains))]
-    with make_lock:
-        r = run(['make', '-s', '-C', VPEDAL_DIR, 'CHAIN=' + chain] + extra, timeout=900)
+    with vpedal_make_lock:
+        r = run(PC_MAKE + ['-C', VPEDAL_DIR, 'CHAIN=' + chain] + extra, timeout=900)
     if not r['ok']:
         raise ValueError('virtual pedal build failed:\n' + (r['out'] + r['err'])[-2000:])
     return os.path.join(VPEDAL_DIR, 'build', 'vpedal-' + chain + ('.exe' if os.name == 'nt' else ''))
@@ -1370,6 +1394,9 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(detect_pedal())
             if route == ('GET', '/api/vpedal/devices'):
                 return self.send_json(vpedal_devices(q.get('chain', 'flinch')))
+            if route == ('POST', '/api/vpedal/build'):  # Ahead of a start, while another chain still plays
+                vpedal_build(body.get('chain', ''))
+                return self.send_json({'ok': True})
             if route == ('POST', '/api/vpedal/start'):
                 return self.send_json(vpedal_start(body))
             if route == ('POST', '/api/vpedal/stop'):

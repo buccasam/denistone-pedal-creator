@@ -810,7 +810,7 @@ const LAST_CHAIN_KEY = 'pedal.chain';
 function chainLoading(name) {
   $('tab-chain').classList.toggle('loading', !!name);
   $('chain-loading').hidden = !name;
-  $('chain-loading').textContent = name ? `Loading '${name}'… (building it first if it changed: the first time takes a minute)` : '';
+  $('chain-loading').textContent = name ? `Loading '${name}'… (building it first if it changed: a few seconds, longer the first time)` : '';
   chainPick.loading = name || '';
   buildChainList();
 }
@@ -833,6 +833,7 @@ async function switchChain(name, { force = false } = {}) {
   try {
     ok = link.virtual ? await restartVirtual(name, prev) : await loadOffline(name);
     if (ok) await editorOpening;  // The chain editor shows the new one before the loading message goes
+    if (ok) savedChainBuilt();
   } finally {
     chainLoading(null);
   }
@@ -3041,7 +3042,7 @@ function chainCpu(graph) {
   return { rows, total, pitch, unknown: rows.filter((r) => !r.c).length };
 }
 // Flash: the base every firmware has, plus the chain's modules' code, each source file once (Bpf, Hpf and Lpf share
-// theirs), plus the pitch detector if the chain has one. From linker maps (tools/bench/bench.py): every Build adds
+// theirs), plus the pitch detector if the chain has one. From linker maps (tools/bench/bench.py): every Build + flash adds
 // what it links, Measure on this PC sizes every module
 const kB = (bytes) => `${(bytes / 1024).toFixed(1)} kB`;
 const pctOf = (n, cap) => (100 * n) / cap;
@@ -3153,7 +3154,7 @@ function cpuBox() {
       + `Shares of ${TARGETS[t].short}'s CPU. ≈: an estimate${t === 'v3' ? ' (from this PC); Measure on pedal to be sure' : ''}. `
       + 'Each module at its worst settings, so the real load is usually less.'
       + (fl ? ' kB: each module\'s code in flash; a file several share (Bpf, Hpf, Lpf) counts once in the total, '
-        + 'and each Build checks the estimate against the real size.' : '') }));
+        + 'and each Build + flash checks the estimate against the real size.' : '') }));
   return box;
 }
 
@@ -3487,39 +3488,53 @@ async function showFlashedChain(name) {
   return true;
 }
 
-async function buildChain(flash) {
+// Build (Samples and Virtual pedal): saves the chain and gets it ready to play here. No firmware: only Build + flash
+// makes that, since it's slow and only a pedal needs it
+async function buildChain() {
+  const save = session.chainDirty || !session.chain;
+  const name = save ? await saveChain() : session.chain.name;
+  if (!name) return;
+  $('chain-build').disabled = true;
+  try {
+    // Saving has started loading it already
+    if (await (save ? chainSwitching : selectChain(name, { force: true }))) chainMsg(`${name} is ready to play`);
+  } finally {
+    $('chain-build').disabled = false;
+  }
+}
+
+// Build + flash (Live pedal): the firmware, onto the pedal
+async function flashChain() {
   const name = session.chainDirty || isUserChain(editing.name) || !session.chain ? await saveChain() : session.chain.name;
   if (!name) return;
-  if (flash && isUserChain(name) && !(await chooseStartup(name))) return;
-  const buttons = [$('chain-build'), $('chain-flash')];
-  buttons.forEach((b) => { b.disabled = true; });
-  const toPedal = flash && (!hosted || (link.connected && !link.virtual));  // Hosted with no pedal: only a download
+  if (isUserChain(name) && !(await chooseStartup(name))) return;
+  $('chain-flash').disabled = true;
+  const toPedal = !hosted || (link.connected && !link.virtual);  // Hosted with no pedal: only a download
   if (toPedal) showFlashing(name);
-  chainMsg(flash ? `building and flashing ${name}…` : `building ${name}…`);
+  chainMsg(`building and flashing ${name}…`);
   $('chain-log').textContent = '';
   try {
-    const r = await api(flash && !hosted ? 'flash' : 'build', { chain: name });
+    const r = await api(hosted ? 'build' : 'flash', { chain: name });
     $('chain-log').textContent = r.log || r.err || '';
     const size = r.flash ? `, ${(r.flash / 1024).toFixed(1)} of 128 kB flash (${pctOf(r.flash, HARDWARE.v3.flash).toFixed(0)}%)` : '';
     if (r.tooBig) chainMsg(r.tooBig, true);
-    else if (!r.ok) chainMsg(`${flash && !hosted ? 'flash' : 'build'} failed (${r.seconds} s)`, true);
-    else if (flash && hosted && link.connected && !link.virtual) {
+    else if (!r.ok) chainMsg(`${hosted ? 'build' : 'flash'} failed (${r.seconds} s)`, true);
+    else if (hosted && link.connected && !link.virtual) {
       await serialFlash(name, (text) => { chainMsg(`flashing ${name}: ${text}`); flashingStep(text); });
       chainMsg(`built and flashed ${name}${size}`);
-    } else if (flash && hosted) {
+    } else if (hosted) {
       if (await saveBuild(name)) {
         chainMsg(`built ${name} in ${r.seconds} s${size}: builds/${name}.hex in ${lib.where}, ${FLASH_HINT}`);
       } else {
         downloadFirmware(name);
         chainMsg(`built ${name} in ${r.seconds} s${size}: downloading pedal-${name}.hex, ${FLASH_HINT}`);
       }
-    } else chainMsg(`${flash ? 'flashed' : 'built'} ${name} in ${r.seconds} s${size}`);
-    if (r.ok && (toPedal || !flash) && await saveBuild(name)) {
+    } else chainMsg(`flashed ${name} in ${r.seconds} s${size}`);
+    if (r.ok && toPedal && await saveBuild(name)) {
       log(`saved builds/${name}.hex and .bin in ${lib.where}`, 'info');
     }
-    if (r.ok && toPedal) session.chainFlashed();
-    else if (r.ok && !flash) session.chainBuilt();
     if (r.ok && toPedal) {
+      session.chainFlashed();
       flashingStep('Flashed. Reading the pedal…');
       if (!(await showFlashedChain(name))) chainMsg(`flashed ${name}, but the pedal isn't answering: Connect it again`, true);
     }
@@ -3528,11 +3543,11 @@ async function buildChain(flash) {
   } finally {
     if (toPedal) showFlashing(null);
   }
-  buttons.forEach((b) => { b.disabled = false; });
+  $('chain-flash').disabled = false;
 }
 
-$('chain-build').addEventListener('click', () => buildChain(false));
-$('chain-flash').addEventListener('click', () => buildChain(true));
+$('chain-build').addEventListener('click', buildChain);
+$('chain-flash').addEventListener('click', flashChain);
 
 function showModal(text) {
   $('modal-text').textContent = text;
@@ -4686,10 +4701,13 @@ async function startVirtual(opts) {
 // The chain picker while the virtual pedal runs: the same interface and settings, another chain
 // True if it runs `chain`; if not it goes back to `prev` (or offline, if that fails too)
 async function restartVirtual(chain, prev) {
+  log(`virtual pedal: switching to '${chain}' (building it first if it changed)…`, 'info');
+  // Built while the one before still plays. If that fails, it goes on playing
+  try { await api('vpedal/build', { chain }); } catch (e) { log(`virtual pedal (${chain}): ` + e.message, 'err'); return false; }
+  if (!link.virtual) return link.connected ? false : loadOffline(chain);  // Stopped meanwhile
   restartingVirtual = true;
   await link.disconnect();
   restartingVirtual = false;
-  log(`virtual pedal: switching to '${chain}' (building it first if it changed)…`, 'info');
   const start = async (name) => {
     try {
       await startVirtual({ ...lastVirtual, chain: name, volume: +$('listen-volume').value / 0.7 });

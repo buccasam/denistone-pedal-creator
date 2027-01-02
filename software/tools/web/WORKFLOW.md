@@ -34,7 +34,8 @@ Everything is switchable at any time. A switch that would lose unsaved work asks
 | For | "I have the pedal ready: guitar, pedal and amp plugged in" | "I want to hear my pedal using audio samples" | "I want to hear my pedal through my audio interface and instrument" |
 | Sound from | the pedal itself | the render tool on the server (or this PC, locally), from a sample or a generator | the pedal's firmware running on this PC, with the audio interface as its codec |
 | Settings go to | the pedal, as UART commands over Web Serial | the render tool, with each request | the virtual pedal's console |
-| A chain change needs | Build + flash | a build (seconds, automatic) | a build (seconds, automatic) |
+| A chain change needs | Build + flash | a build (seconds, automatic) | a build (seconds, automatic; the chain before plays until it's done) |
+| Builds | the firmware, at Build + flash only | the render tool: no firmware | the virtual pedal: no firmware |
 | Knobs and switches | on the pedal and on screen, both ways: turning a real knob moves it on screen | on screen | on screen |
 | Hosted site | yes | yes | no: it needs the computer's own audio interface |
 | Needs | Chrome or Edge, the pedal on its ST-LINK | any browser | serve.py on this PC |
@@ -105,7 +106,7 @@ My pedals/
   envshapes/   slowswell.envshape
   triggers/    telebridge.trigger
   samples/     riff.wav                    (your recordings and imports: sent to the server to play)
-  builds/      mychain.hex  mychain.bin    (firmware from each build, to flash or keep)
+  builds/      mychain.hex  mychain.bin    (firmware from each Build + flash, to keep)
 ```
 
 Samples and builds are kept only in a folder: until one is chosen, imported samples stay on the server and

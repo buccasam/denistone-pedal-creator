@@ -4,6 +4,11 @@
 # The pedal's app, engine, effects and one chain, with tools/vpedal standing in for platform/. Sound comes
 # from software/deps/miniaudio (git submodule update --init); without it the virtual pedal has no sound card.
 
+# No built-in rules: none are used here, and trying them on every file took make a second on Windows
+MAKEFLAGS += -r
+# For the link: the web app gives -s (no debug symbols), a much smaller program that Windows starts sooner
+LINK_FLAGS :=
+
 CHAIN   ?= flinch
 PEDAL   := ../../pedal
 DAISYSP := ../../deps/DaisySP/Source
@@ -43,7 +48,7 @@ rwildcard = $(foreach d,$(wildcard $(1:=/*)),$(call rwildcard,$d,$2) $(filter $(
 # switches' debouncing (Footswitch.cpp, Toggle.cpp), which is the board's own code
 SRCS := vpedal.cpp Platform.cpp AudioIO.cpp LivePitch.cpp \
         $(PEDAL)/app/App.cpp $(PEDAL)/app/Remote.cpp $(PEDAL)/app/Bench.cpp $(PEDAL)/app/Engine.cpp $(PEDAL)/app/Commands.cpp \
-        $(CHAIN_DIR)/$(CHAIN).cpp $(wildcard $(PEDAL)/app/envelopes/*.cpp) \
+        $(wildcard $(PEDAL)/app/envelopes/*.cpp) \
         $(PEDAL)/platform/Footswitch.cpp $(PEDAL)/platform/Toggle.cpp \
         $(call rwildcard,$(PEDAL)/lib $(PEDAL)/effects,*.cpp) $(call rwildcard,$(PEDAL)/effects,*.c) \
         $(call rwildcard,$(DAISYSP),*.cpp)
@@ -56,13 +61,17 @@ SRCS += AudioNone.cpp
 endif
 
 obj  = $(patsubst %,$(BUILD)/obj/%.o,$(subst ../,_up/,$(1)))
-OBJS := $(call obj,$(SRCS))
+# The chain's object has a folder of its own, wherever its source is: CHAIN_DIR can be a full path (C:/...)
+CHAIN_OBJ := $(BUILD)/obj/chain/$(CHAIN).cpp.o
+OBJS := $(call obj,$(SRCS)) $(CHAIN_OBJ)
 
 # Linked under a new name, then swapped in, as in tools/render: Windows can't overwrite a running program
 $(BUILD)/vpedal-$(CHAIN)$(EXE): $(OBJS)
-	$(CXX) $(OBJS) -o $(BUILD)/vpedal-$(CHAIN).new$(EXE) $(LIBS)
+	$(CXX) $(OBJS) -o $(BUILD)/vpedal-$(CHAIN).new$(EXE) $(LIBS) $(LINK_FLAGS)
 	rm -f $(BUILD)/vpedal-$(CHAIN).old*$(EXE) 2>/dev/null; [ ! -e $@ ] || mv -f $@ $(BUILD)/vpedal-$(CHAIN).old$$$$$(EXE)
 	mv -f $(BUILD)/vpedal-$(CHAIN).new$(EXE) $@
+
+$(CHAIN_OBJ): $(CHAIN_DIR)/$(CHAIN).cpp ; @mkdir -p $(@D); $(CXX) $(CXXFLAGS) -c $< -o $@
 
 # Not ours: don't show their warnings
 $(BUILD)/obj/_up/_up/deps/%: CXXFLAGS += -w

@@ -1,6 +1,11 @@
 # Builds the PC render tool for one chain: build/render-<chain>. Use render.sh rather than calling this directly.
 #   make CHAIN=flinch
 
+# No built-in rules: none are used here, and trying them on every file took make a second on Windows
+MAKEFLAGS += -r
+# For the link: the web app gives -s (no debug symbols), a much smaller program that Windows starts sooner
+LINK_FLAGS :=
+
 CHAIN   ?= flinch
 PEDAL   := ../../pedal
 DAISYSP := ../../deps/DaisySP/Source
@@ -57,7 +62,7 @@ OBJS := $(call obj,$(SRCS)) $(CHAIN_OBJ) $(ENV_OBJS)
 # Linked under a new name, then swapped in: Windows can't overwrite a program while it runs (the web app's
 # Listen keeps one running), but can rename it. The old copy is removed once nothing runs it.
 $(OUT)/render-$(CHAIN)$(EXE): $(OBJS)
-	$(CXX) $(OBJS) -o $(OUT)/render-$(CHAIN).new$(EXE)
+	$(CXX) $(OBJS) -o $(OUT)/render-$(CHAIN).new$(EXE) $(LINK_FLAGS)
 	rm -f $(OUT)/render-$(CHAIN).old*$(EXE) 2>/dev/null; [ ! -e $@ ] || mv -f $@ $(OUT)/render-$(CHAIN).old$$$$$(EXE)
 	mv -f $(OUT)/render-$(CHAIN).new$(EXE) $@
 

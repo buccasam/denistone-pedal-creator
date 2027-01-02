@@ -31,14 +31,11 @@ constexpr float kThresholdOffsetDb = -0.369f;
 constexpr float kRatio = 2.992f;            // Inner ratio: a sine sees about 1.55, as half of each cycle has none
 constexpr float kKneeDb = 5.936f;
 
-// Enhance: an analog prototype at 100 Hz whose numbers move with L = ln(efreq / 100) as r0 + r1 L + r2 L^2:
-// the pre-filter's pole pair (ln w, ln Q), the post-filter's pole pair (ln w, ln Q), ln drive, ln gain.
-// (The fit's second pre-filter pair went to a frequency far above the audio band: flat, so left out.)
-constexpr float kEnh[3][6] = {
-    {-0.014721f, -0.29836f, 2.05827f, -1.58509f, 2.498663f, 6.701021f},
-    {1.067692f, -0.07803f, -0.113631f, 1.01767f, -0.003108f, -1.234771f},
-    {0.059391f, -0.003974f, 0.002249f, -0.08215f, -0.016188f, -0.028207f},
-};
+// Enhance: analog prototypes at 100 Hz whose numbers move with L = ln(efreq / 100) as r0 + r1 L + r2 L^2.
+// Band (the clean boost): low-pass pole pair (ln w, ln Q), band-pass pole pair (ln w, ln Q), ln gain.
+// Dist (what the clipping adds): low-pass pole pair (ln w, ln Q), ln drive, band-pass pole pair (ln w, ln Q), ln gain.
+constexpr float kBand[3][5] = {{-0.014721f, -0.29836f, 2.05827f, -1.58509f, 6.70102f}, {1.06769f, -0.07803f, -0.113631f, 1.01767f, -1.23477f}, {0.059391f, -0.003974f, 0.002249f, -0.08215f, -0.028207f}};
+constexpr float kDist[3][6] = {{0.029964f, -0.343969f, 2.51072f, 1.51337f, -1.12608f, 5.62391f}, {1.13776f, -0.108367f, -0.008331f, 0.032978f, 0.776819f, -0.946227f}, {0.075933f, -0.008629f, 0.001168f, 0.299238f, -0.367184f, 0.56271f}};
 
 float Coef(float ms, float sampleRate)
 {
@@ -93,42 +90,61 @@ void LowShaper::Init(float sampleRate)
     gainDown_ = Coef(kGainDownMs, sampleRate);
     gainUp_ = Coef(kGainUpMs, sampleRate);
     env_ = gainDb_ = 0.0f;
-    pre_ = post_ = Section();
+    bandPre_ = bandPost_ = distPre_ = distPost_ = Section();
     primed_ = false;
 }
+
+namespace {
+
+// The prototype is at 100 Hz: s -> s / wc, prewarped there; then s = K (1 - 1/z) / (1 + 1/z). Sets a section's
+// poles from the pair (w, q) and returns a0, to scale the numerator by.
+template <class S>
+float Poles(S &s, float w, float q, float K, float wc)
+{
+    const float W = w * wc, a = K * W / q, W2 = W * W, K2 = K * K;
+    const float a0 = K2 + a + W2;
+    s.a1 = 2.0f * (W2 - K2) / a0;
+    s.a2 = (K2 - a + W2) / a0;
+    return a0;
+}
+
+// A low-pass pole pair, unity at DC
+template <class S>
+void LowPass(S &s, float lnW, float lnQ, float K, float wc)
+{
+    const float w = expf(lnW), W = w * wc;
+    const float a0 = Poles(s, w, expf(lnQ), K, wc);
+    s.b0 = s.b2 = W * W / a0;
+    s.b1 = 2.0f * s.b0;
+}
+
+// A pole pair and a zero at DC, with a gain: k wc s / (s^2 + W s / Q + W^2)
+template <class S>
+void BandPass(S &s, float lnW, float lnQ, float lnK, float K, float wc)
+{
+    const float a0 = Poles(s, expf(lnW), expf(lnQ), K, wc);
+    const float b = expf(lnK) * wc * K / a0;
+    s.b0 = b;
+    s.b1 = 0.0f;
+    s.b2 = -b;
+}
+
+}  // namespace
 
 void LowShaper::SetEnhance(float efreq)
 {
     const float L = logf(efreq / 100.0f);
-    float u[6];
-    for (int i = 0; i < 6; i++) u[i] = kEnh[0][i] + (kEnh[1][i] + kEnh[2][i] * L) * L;
+    float b[5], d[6];
+    for (int i = 0; i < 5; i++) b[i] = kBand[0][i] + (kBand[1][i] + kBand[2][i] * L) * L;
+    for (int i = 0; i < 6; i++) d[i] = kDist[0][i] + (kDist[1][i] + kDist[2][i] * L) * L;
 
-    // The prototype is at 100 Hz: s -> s / wc, prewarped there; then s = K (1 - 1/z) / (1 + 1/z)
     const float K = 2.0f * sampleRate_;
     const float wc = K * tanf(3.14159265f * 100.0f / sampleRate_);
-    auto den = [&](Section &s, float w, float q) {
-        const float W = w * wc, a = K * W / q, W2 = W * W, K2 = K * K;
-        const float a0 = K2 + a + W2;
-        s.a1 = 2.0f * (W2 - K2) / a0;
-        s.a2 = (K2 - a + W2) / a0;
-        return a0;
-    };
-
-    // Pre: a low-pass pole pair, unity at DC
-    const float w1 = expf(u[0]);
-    float a0 = den(pre_, w1, expf(u[1]));
-    const float W1 = w1 * wc;
-    pre_.b0 = pre_.b2 = W1 * W1 / a0;
-    pre_.b1 = 2.0f * pre_.b0;
-
-    // Post: a pole pair and a zero at DC (a band-pass), with the gain: k wc s / (s^2 + W s / Q + W^2)
-    a0 = den(post_, expf(u[2]), expf(u[3]));
-    const float b = expf(u[5]) * wc * K / a0;
-    post_.b0 = b;
-    post_.b1 = 0.0f;
-    post_.b2 = -b;
-
-    drive_ = expf(u[4]);
+    LowPass(bandPre_, b[0], b[1], K, wc);
+    BandPass(bandPost_, b[2], b[3], b[4], K, wc);
+    LowPass(distPre_, d[0], d[1], K, wc);
+    BandPass(distPost_, d[3], d[4], d[5], K, wc);
+    drive_ = expf(d[2]);
     invDrive_ = 1.0f / drive_;
 }
 
@@ -197,8 +213,9 @@ void LowShaper::Process(float *buf, size_t frames)
         float y = low * g * lowGain;
         if (!solo_) y += high;
         if (enhOn) {
-            const float s = Tanh(drive_ * pre_.Process(low)) * invDrive_;
-            y += enh * post_.Process(s);
+            const float v = distPre_.Process(low);
+            const float dist = Tanh(drive_ * v) * invDrive_ - v;
+            y += enh * (bandPost_.Process(bandPre_.Process(low)) + distPost_.Process(dist));
         }
         buf[i] = y * out;
     }
@@ -210,6 +227,7 @@ void LowShaper::Process(float *buf, size_t frames)
     lowGainNow_ = lowGain_;
     outNow_ = out_;
     if (!enhOn) {
-        pre_.z1 = pre_.z2 = post_.z1 = post_.z2 = 0.0f;
+        bandPre_.z1 = bandPre_.z2 = bandPost_.z1 = bandPost_.z2 = 0.0f;
+        distPre_.z1 = distPre_.z2 = distPost_.z1 = distPost_.z2 = 0.0f;
     }
 }

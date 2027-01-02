@@ -15,9 +15,10 @@
 //             comes down on the positive half of each cycle, and is then smoothed (about 14 ms down, 19 ms up).
 //             That bends each cycle a little: the 2nd harmonic that gives it its "tight" sound. On a steady
 //             note it reads as about 1.55:1 above the threshold
-//   enhance = the low band (before the compressor) -> low-pass -> tanh -> band-pass, times enhance / 100:
-//             a bass boost around `efreq` that clips softly as it gets loud. Added at the output, so lowgain
-//             doesn't change it
+//   enhance = from the low band (before the compressor), times enhance / 100: a bass boost around `efreq`
+//             (low-pass -> band-pass) that clips softly as it gets loud. The clipping's own part (tanh(v) - v
+//             of a low-passed copy) has its own band-pass, which gives its harmonics the plugin's phase. Added
+//             at the output, so lowgain doesn't change it
 //   out    =  (low + high + enhance) x output;  solo: (low + enhance) x output
 //
 // Against the plugin, over a test signal of sweeps, steps, bursts and bass playing: -34 to -42 dB error for each
@@ -33,7 +34,7 @@
 //   solo       off, on      The low band (and the boost) alone
 //   output     -24..12 dB
 //
-// Cost: 6 biquads, a tanh and a compressor per sample: about 8% of the v3.x pedal (6% with enhance at 0),
+// Cost: 8 biquads, a tanh and a compressor per sample: about 8% of the v3.x pedal (6% with enhance at 0),
 // estimated on the PC against SoftClip. Filters are worked out again only when their knob moves.
 #pragma once
 
@@ -85,7 +86,8 @@ private:
     bool  compress_ = true;
 
     // Enhance
-    Section pre_, post_;
+    Section bandPre_, bandPost_;                   // The clean boost
+    Section distPre_, distPost_;                   // What the clipping adds
     float efreq_ = -1.0f;
     float drive_ = 1.0f, invDrive_ = 1.0f;
     float enhance_ = 0.0f, enhanceNow_ = 0.0f;      // Amount wanted, and at the end of the last block
